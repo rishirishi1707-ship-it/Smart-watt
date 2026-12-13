@@ -35,15 +35,29 @@ import {
 } from 'recharts'
 
 function App() {
-  const [darkMode, setDarkMode] = useState(true)
+  // Load previously saved theme
+  const [darkMode, setDarkMode] = useState(() => {
+    const savedTheme = localStorage.getItem('smart-watt-theme')
+    return savedTheme ? savedTheme === 'dark' : true
+  })
+
   const [activePage, setActivePage] = useState('Dashboard')
   const [activeTab, setActiveTab] = useState('scanner')
 
   const [totalConsumption, setTotalConsumption] = useState(0)
   const [monthlyData, setMonthlyData] = useState([])
+  const [recentReadings, setRecentReadings] = useState([])
 
   const [estimatedBill, setEstimatedBill] = useState(null)
   const [billMonth, setBillMonth] = useState('')
+
+  // Save theme whenever it changes
+  useEffect(() => {
+    localStorage.setItem(
+      'smart-watt-theme',
+      darkMode ? 'dark' : 'light'
+    )
+  }, [darkMode])
 
   // Fetch Dashboard Data
   useEffect(() => {
@@ -64,6 +78,7 @@ function App() {
           setMonthlyData([])
           setEstimatedBill(null)
           setBillMonth('')
+          setRecentReadings([])
           return
         }
 
@@ -81,6 +96,23 @@ function App() {
         }
 
         const readings = readingsData.readings || []
+
+        // Sort readings from newest to oldest
+        const sortedReadings = [...readings].sort(
+          (a, b) =>
+            new Date(b.reading_date) - new Date(a.reading_date)
+        )
+
+        // Get latest five readings and identify previous readings
+        const latestReadings = sortedReadings
+          .slice(0, 5)
+          .map((reading, index, arr) => ({
+            ...reading,
+            previous_reading_value:
+              arr[index + 1]?.reading_value ?? null,
+          }))
+
+        setRecentReadings(latestReadings)
 
         // Calculate total consumption
         const total = readings.reduce((sum, reading) => {
@@ -437,6 +469,96 @@ function App() {
                     </div>
                   )}
                 </div>
+              </section>
+
+              {/* Recent Meter Readings */}
+              <section className={`mt-8 rounded-2xl border p-6 ${card}`}>
+                <div className="mb-6">
+                  <h3 className="text-xl font-semibold">
+                    Recent Meter Readings
+                  </h3>
+
+                  <p className={`mt-2 text-sm ${mutedText}`}>
+                    Your latest recorded electricity meter readings.
+                  </p>
+                </div>
+
+                {recentReadings.length > 0 ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead>
+                        <tr
+                          className={`border-b ${
+                            darkMode
+                              ? 'border-slate-700'
+                              : 'border-slate-200'
+                          }`}
+                        >
+                          <th className="px-4 py-3 font-semibold">
+                            Reading Date
+                          </th>
+
+                          <th className="px-4 py-3 font-semibold">
+                            Previous Reading
+                          </th>
+
+                          <th className="px-4 py-3 font-semibold">
+                            Current Reading
+                          </th>
+
+                          <th className="px-4 py-3 font-semibold">
+                            Units Consumed
+                          </th>
+                        </tr>
+                      </thead>
+
+                      <tbody>
+                        {recentReadings.map((reading) => (
+                          <tr
+                            key={reading.id}
+                            className={`border-b ${
+                              darkMode
+                                ? 'border-slate-800'
+                                : 'border-slate-100'
+                            }`}
+                          >
+                            <td className="px-4 py-4">
+                              {new Date(
+                                reading.reading_date + 'T00:00:00'
+                              ).toLocaleDateString('en-IN')}
+                            </td>
+
+                            <td className="px-4 py-4">
+                              {reading.previous_reading_value == null
+                                ? '—'
+                                : Number(
+                                    reading.previous_reading_value
+                                  ).toLocaleString('en-IN')}
+                            </td>
+
+                            <td className="px-4 py-4 font-medium">
+                              {Number(
+                                reading.reading_value
+                              ).toLocaleString('en-IN')}
+                            </td>
+
+                            <td className="px-4 py-4">
+                              {reading.consumed_units == null
+                                ? '—'
+                                : `${Number(
+                                    reading.consumed_units
+                                  ).toFixed(2)} kWh`}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className={`py-6 text-center ${mutedText}`}>
+                    No meter readings available yet.
+                  </p>
+                )}
               </section>
             </>
           )}

@@ -32,12 +32,12 @@ def calculate_bill():
         billing_month = int(billing_month)
         billing_year = int(billing_year)
 
-        if billing_month < 1 or billing_month > 12:
+        if meter_id <= 0 or billing_month < 1 or billing_month > 12:
             raise ValueError()
 
         date(billing_year, billing_month, 1)
 
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return jsonify({
             "status": "error",
             "message": "Invalid meter ID, month or year"
@@ -65,62 +65,83 @@ def calculate_bill():
             "message": "Active tariff plan not found"
         }), 404
 
-    # Find the first day of the next month.
-    if billing_month == 12:
-        next_month = date(billing_year + 1, 1, 1)
-    else:
-        next_month = date(billing_year, billing_month + 1, 1)
-
     month_start = date(billing_year, billing_month, 1)
 
-    # Get readings up to the end of the requested month.
-    readings = (
+    try:
+        if billing_month == 12:
+            next_month = date(billing_year + 1, 1, 1)
+        else:
+            next_month = date(billing_year, billing_month + 1, 1)
+    except ValueError:
+        return jsonify({
+            "status": "error",
+            "message": "Invalid billing period"
+        }), 400
+
+    opening_reading = (
+        MeterReading.query
+        .filter(
+            MeterReading.meter_id == meter_id,
+            MeterReading.reading_date <= month_start
+        )
+        .order_by(
+            MeterReading.reading_date.desc(),
+            MeterReading.id.desc()
+        )
+        .first()
+    )
+
+    if not opening_reading:
+        return jsonify({
+            "status": "error",
+            "message": (
+                "An opening meter reading on or before the first "
+                "day of the billing month is required"
+            )
+        }), 400
+
+    closing_reading = (
         MeterReading.query
         .filter(
             MeterReading.meter_id == meter_id,
             MeterReading.reading_date < next_month
         )
-        .order_by(MeterReading.reading_date.asc(), MeterReading.id.asc())
-        .all()
+        .order_by(
+            MeterReading.reading_date.desc(),
+            MeterReading.id.desc()
+        )
+        .first()
     )
 
-    # Find the latest reading inside the requested month.
-    month_readings = [
-        reading for reading in readings
-        if reading.reading_date >= month_start
-    ]
-
-    if not month_readings:
+    if not closing_reading:
         return jsonify({
             "status": "error",
-            "message": "No meter reading found for this billing month"
+            "message": "No closing meter reading found for this month"
         }), 404
 
-    latest_reading = month_readings[-1]
-
-    # Find the reading immediately before the latest reading.
-    latest_index = readings.index(latest_reading)
-
-    if latest_index == 0:
+    if closing_reading.id == opening_reading.id:
         return jsonify({
             "status": "error",
-            "message": "A previous meter reading is required to calculate consumption"
+            "message": (
+                "A separate closing meter reading after the opening "
+                "reading is required"
+            )
         }), 400
 
-    previous_reading = readings[latest_index - 1]
+    opening_value = Decimal(str(opening_reading.reading_value))
+    closing_value = Decimal(str(closing_reading.reading_value))
 
-    consumed_units = (
-        Decimal(str(latest_reading.reading_value))
-        - Decimal(str(previous_reading.reading_value))
-    )
+    consumed_units = closing_value - opening_value
 
     if consumed_units < 0:
         return jsonify({
             "status": "error",
-            "message": "Latest meter reading cannot be lower than the previous reading"
+            "message": (
+                "Closing meter reading cannot be lower than "
+                "the opening meter reading"
+            )
         }), 400
 
-    # Fetch tariff slabs.
     slabs = (
         TariffSlab.query
         .filter_by(tariff_plan_id=tariff.id)
@@ -134,7 +155,6 @@ def calculate_bill():
             "message": "No tariff slabs configured"
         }), 400
 
-    # Calculate progressive slab-wise charges.
     remaining_units = consumed_units
     estimated_amount = Decimal("0.00")
     breakdown = []
@@ -148,6 +168,7 @@ def calculate_bill():
 
         if slab.max_units is None:
             slab_capacity = remaining_units
+            slab_max = None
         else:
             slab_max = Decimal(str(slab.max_units))
             slab_capacity = slab_max - slab_min
@@ -158,15 +179,14 @@ def calculate_bill():
             continue
 
         slab_amount = units_in_slab * slab_rate
+
         estimated_amount += slab_amount
         remaining_units -= units_in_slab
 
         breakdown.append({
             "from_unit": float(slab_min),
             "to_unit": (
-                float(slab_max)
-                if slab.max_units is not None
-                else None
+                float(slab_max) if slab_max is not None else None
             ),
             "units": float(units_in_slab),
             "rate_per_unit": float(slab_rate),
@@ -181,7 +201,6 @@ def calculate_bill():
 
     estimated_amount = estimated_amount.quantize(Decimal("0.01"))
 
-    # Save or update the monthly bill.
     bill = Bill.query.filter_by(
         meter_id=meter_id,
         billing_month=billing_month,
@@ -207,6 +226,7 @@ def calculate_bill():
         db.session.commit()
     except Exception:
         db.session.rollback()
+
         return jsonify({
             "status": "error",
             "message": "Could not save the estimated bill"
@@ -220,6 +240,10 @@ def calculate_bill():
             "meter_id": meter_id,
             "billing_month": billing_month,
             "billing_year": billing_year,
+            "opening_reading": float(opening_value),
+            "opening_reading_date": opening_reading.reading_date.isoformat(),
+            "closing_reading": float(closing_value),
+            "closing_reading_date": closing_reading.reading_date.isoformat(),
             "consumed_units": float(consumed_units),
             "estimated_amount": float(estimated_amount),
             "currency": tariff.currency,
@@ -229,8 +253,195 @@ def calculate_bill():
         }
     }), 200
 
+
+# NEW: Read-only bill details endpoint
+@bill_bp.route("/<int:bill_id>/details", methods=["GET"])
+def get_bill_details(bill_id):
+
+    # Find the saved bill
+    bill = db.session.get(Bill, bill_id)
+
+    if not bill:
+        return jsonify({
+            "status": "error",
+            "message": "Bill not found"
+        }), 404
+
+    meter = db.session.get(Meter, bill.meter_id)
+
+    if not meter:
+        return jsonify({
+            "status": "error",
+            "message": "Meter associated with this bill was not found"
+        }), 404
+
+    if not meter.tariff_plan_id:
+        return jsonify({
+            "status": "error",
+            "message": "No tariff plan is currently assigned to this meter"
+        }), 400
+
+    tariff = db.session.get(TariffPlan, meter.tariff_plan_id)
+
+    if not tariff:
+        return jsonify({
+            "status": "error",
+            "message": "Tariff plan not found"
+        }), 404
+
+    month_start = date(bill.billing_year, bill.billing_month, 1)
+
+    try:
+        if bill.billing_month == 12:
+            next_month = date(bill.billing_year + 1, 1, 1)
+        else:
+            next_month = date(
+                bill.billing_year,
+                bill.billing_month + 1,
+                1
+            )
+    except ValueError:
+        return jsonify({
+            "status": "error",
+            "message": "Invalid billing period"
+        }), 400
+
+    # Retrieve the readings used by the current calculation logic.
+    opening_reading = (
+        MeterReading.query
+        .filter(
+            MeterReading.meter_id == bill.meter_id,
+            MeterReading.reading_date <= month_start
+        )
+        .order_by(
+            MeterReading.reading_date.desc(),
+            MeterReading.id.desc()
+        )
+        .first()
+    )
+
+    closing_reading = (
+        MeterReading.query
+        .filter(
+            MeterReading.meter_id == bill.meter_id,
+            MeterReading.reading_date < next_month
+        )
+        .order_by(
+            MeterReading.reading_date.desc(),
+            MeterReading.id.desc()
+        )
+        .first()
+    )
+
+    if not opening_reading or not closing_reading:
+        return jsonify({
+            "status": "error",
+            "message": "Required meter readings are no longer available"
+        }), 404
+
+    if opening_reading.id == closing_reading.id:
+        return jsonify({
+            "status": "error",
+            "message": "Separate opening and closing readings are required"
+        }), 400
+
+    opening_value = Decimal(str(opening_reading.reading_value))
+    closing_value = Decimal(str(closing_reading.reading_value))
+
+    current_consumed_units = closing_value - opening_value
+
+    if current_consumed_units < 0:
+        return jsonify({
+            "status": "error",
+            "message": "Invalid meter reading values"
+        }), 400
+
+    # Reconstruct the tariff breakdown without saving or updating anything.
+    slabs = (
+        TariffSlab.query
+        .filter_by(tariff_plan_id=tariff.id)
+        .order_by(TariffSlab.min_units.asc())
+        .all()
+    )
+
+    if not slabs:
+        return jsonify({
+            "status": "error",
+            "message": "No tariff slabs configured"
+        }), 400
+
+    remaining_units = current_consumed_units
+    breakdown = []
+
+    for slab in slabs:
+        if remaining_units <= 0:
+            break
+
+        slab_min = Decimal(str(slab.min_units))
+        slab_rate = Decimal(str(slab.rate_per_unit))
+
+        if slab.max_units is None:
+            slab_capacity = remaining_units
+            slab_max = None
+        else:
+            slab_max = Decimal(str(slab.max_units))
+            slab_capacity = slab_max - slab_min
+
+        units_in_slab = min(remaining_units, slab_capacity)
+
+        if units_in_slab <= 0:
+            continue
+
+        slab_amount = units_in_slab * slab_rate
+        remaining_units -= units_in_slab
+
+        breakdown.append({
+            "from_unit": float(slab_min),
+            "to_unit": (
+                float(slab_max) if slab_max is not None else None
+            ),
+            "units": float(units_in_slab),
+            "rate_per_unit": float(slab_rate),
+            "amount": float(slab_amount)
+        })
+
+    if remaining_units > 0:
+        return jsonify({
+            "status": "error",
+            "message": "Current tariff slabs do not cover all consumed units"
+        }), 400
+
+    # Compare current source data with the values saved in the bill.
+    readings_match_saved_bill = (
+        current_consumed_units == Decimal(str(bill.consumed_units))
+    )
+
+    return jsonify({
+        "status": "success",
+        "message": "Bill details retrieved successfully",
+        "bill": {
+            "id": bill.id,
+            "meter_id": bill.meter_id,
+            "billing_month": bill.billing_month,
+            "billing_year": bill.billing_year,
+            "opening_reading": float(opening_value),
+            "opening_reading_date": opening_reading.reading_date.isoformat(),
+            "closing_reading": float(closing_value),
+            "closing_reading_date": closing_reading.reading_date.isoformat(),
+            "consumed_units": float(bill.consumed_units),
+            "estimated_amount": float(bill.estimated_amount),
+            "currency": tariff.currency,
+            "status": bill.status,
+            "tariff_plan": tariff.plan_name,
+            "breakdown": breakdown,
+            "readings_match_saved_bill": readings_match_saved_bill
+        }
+    }), 200
+
+
 @bill_bp.route("/", methods=["GET"])
 def get_bills():
+
     meter_id = request.args.get("meter_id")
 
     query = Bill.query
@@ -238,6 +449,10 @@ def get_bills():
     if meter_id:
         try:
             meter_id = int(meter_id)
+
+            if meter_id <= 0:
+                raise ValueError()
+
         except ValueError:
             return jsonify({
                 "status": "error",
@@ -250,6 +465,7 @@ def get_bills():
         Bill.billing_year.desc(),
         Bill.billing_month.desc()
     ).all()
+
     return jsonify({
         "status": "success",
         "total_bills": len(bills),

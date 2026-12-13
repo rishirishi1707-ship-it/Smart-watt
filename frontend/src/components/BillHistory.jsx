@@ -8,6 +8,11 @@ import {
   Zap,
   CalendarDays,
   AlertCircle,
+  Eye,
+  X,
+  CheckCircle,
+  Gauge,
+  Calculator,
 } from 'lucide-react'
 
 function BillHistory({ darkMode = true }) {
@@ -19,8 +24,11 @@ function BillHistory({ darkMode = true }) {
 
   const [loading, setLoading] = useState(true)
   const [calculating, setCalculating] = useState(false)
+  const [viewingBillId, setViewingBillId] = useState(null)
+
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const [selectedBillDetails, setSelectedBillDetails] = useState(null)
 
   const months = [
     'January', 'February', 'March', 'April',
@@ -108,6 +116,7 @@ function BillHistory({ darkMode = true }) {
     setSelectedMeter(meterId)
     setError('')
     setMessage('')
+    setSelectedBillDetails(null)
 
     try {
       setLoading(true)
@@ -119,13 +128,18 @@ function BillHistory({ darkMode = true }) {
     }
   }
 
+  // Calculate and save a monthly bill
   const calculateBill = async () => {
     if (!selectedMeter) {
       setError('Please select a meter first.')
       return
     }
 
-    if (!Number.isInteger(Number(year)) || Number(year) < 2000) {
+    if (
+      !Number.isInteger(Number(year)) ||
+      Number(year) < 2000 ||
+      Number(year) > 9998
+    ) {
       setError('Please enter a valid billing year.')
       return
     }
@@ -134,6 +148,7 @@ function BillHistory({ darkMode = true }) {
       setCalculating(true)
       setError('')
       setMessage('')
+      setSelectedBillDetails(null)
 
       const response = await fetch('/api/bills/calculate', {
         method: 'POST',
@@ -154,12 +169,45 @@ function BillHistory({ darkMode = true }) {
       }
 
       setMessage('Bill calculated successfully!')
+      setSelectedBillDetails(data.bill)
+
       await fetchBills(selectedMeter)
     } catch (err) {
       setError(err.message)
     } finally {
       setCalculating(false)
     }
+  }
+
+  // NEW: Read saved bill details without recalculating
+  const viewBillDetails = async (bill) => {
+    try {
+      setViewingBillId(bill.id)
+      setError('')
+      setSelectedBillDetails(null)
+
+      const response = await fetch(
+        `/api/bills/${bill.id}/details`
+      )
+
+      const data = await response.json()
+
+      if (!response.ok || data.status !== 'success') {
+        throw new Error(
+          data.message || 'Unable to load bill details'
+        )
+      }
+
+      setSelectedBillDetails(data.bill)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setViewingBillId(null)
+    }
+  }
+
+  const closeBillDetails = () => {
+    setSelectedBillDetails(null)
   }
 
   const totalUnits = bills.reduce(
@@ -181,6 +229,19 @@ function BillHistory({ darkMode = true }) {
       maximumFractionDigits: 2,
     }).format(Number(amount || 0))
 
+  const formatDate = (dateValue) => {
+    if (!dateValue) return '—'
+
+    return new Date(`${dateValue}T00:00:00`).toLocaleDateString(
+      'en-IN',
+      {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      }
+    )
+  }
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20">
@@ -200,7 +261,7 @@ function BillHistory({ darkMode = true }) {
         </h2>
 
         <p className={`mt-1 ${muted}`}>
-          Calculate and review your electricity bills.
+          Calculate, review and inspect your electricity bills.
         </p>
       </div>
 
@@ -208,13 +269,14 @@ function BillHistory({ darkMode = true }) {
       {error && (
         <div className="flex gap-2 rounded-xl bg-red-100 p-4 text-red-700 dark:bg-red-900/30 dark:text-red-300">
           <AlertCircle size={20} />
-          {error}
+          <span>{error}</span>
         </div>
       )}
 
       {/* Success Message */}
       {message && (
-        <div className="rounded-xl bg-green-100 p-4 text-green-700 dark:bg-green-900/30 dark:text-green-300">
+        <div className="flex items-center gap-2 rounded-xl bg-green-100 p-4 text-green-700 dark:bg-green-900/30 dark:text-green-300">
+          <CheckCircle size={20} />
           {message}
         </div>
       )}
@@ -265,7 +327,6 @@ function BillHistory({ darkMode = true }) {
 
         <div className="grid gap-4 md:grid-cols-3">
 
-          {/* Meter Selection */}
           <div>
             <label className={`mb-2 block ${muted}`}>
               Select Meter
@@ -289,7 +350,6 @@ function BillHistory({ darkMode = true }) {
             </select>
           </div>
 
-          {/* Month Selection */}
           <div>
             <label className={`mb-2 block ${muted}`}>
               Billing Month
@@ -312,7 +372,6 @@ function BillHistory({ darkMode = true }) {
             </select>
           </div>
 
-          {/* Year Selection */}
           <div>
             <label className={`mb-2 block ${muted}`}>
               Billing Year
@@ -321,6 +380,7 @@ function BillHistory({ darkMode = true }) {
             <input
               type="number"
               min="2000"
+              max="9998"
               value={year}
               onChange={(e) => setYear(e.target.value)}
               className={fieldClass}
@@ -329,7 +389,6 @@ function BillHistory({ darkMode = true }) {
 
         </div>
 
-        {/* Calculate Button */}
         <button
           onClick={calculateBill}
           disabled={calculating || !selectedMeter}
@@ -344,7 +403,7 @@ function BillHistory({ darkMode = true }) {
         </button>
       </div>
 
-      {/* Bill History Table */}
+      {/* Bill History */}
       <div className={card}>
 
         <div className="mb-5 flex items-center gap-2">
@@ -361,20 +420,21 @@ function BillHistory({ darkMode = true }) {
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[600px] text-left">
+            <table className="w-full min-w-[720px] text-left">
 
               <thead>
                 <tr
                   className={`border-b text-sm ${
                     darkMode
-                      ? 'border-slate-700'
-                      : 'border-gray-200'
+                      ? 'border-slate-700 text-slate-300'
+                      : 'border-gray-200 text-gray-600'
                   }`}
                 >
                   <th className="px-3 py-3">Billing Month</th>
                   <th className="px-3 py-3">Units</th>
                   <th className="px-3 py-3">Amount</th>
                   <th className="px-3 py-3">Status</th>
+                  <th className="px-3 py-3">Action</th>
                 </tr>
               </thead>
 
@@ -406,6 +466,24 @@ function BillHistory({ darkMode = true }) {
                         {bill.status || 'estimated'}
                       </span>
                     </td>
+
+                    <td className="px-3 py-4">
+                      <button
+                        onClick={() => viewBillDetails(bill)}
+                        disabled={viewingBillId !== null}
+                        className="flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white transition hover:bg-blue-700 disabled:opacity-50"
+                      >
+                        {viewingBillId === bill.id ? (
+                          <RefreshCw size={16} className="animate-spin" />
+                        ) : (
+                          <Eye size={16} />
+                        )}
+
+                        {viewingBillId === bill.id
+                          ? 'Loading...'
+                          : 'View Details'}
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -415,6 +493,237 @@ function BillHistory({ darkMode = true }) {
         )}
 
       </div>
+
+      {/* Bill Details Modal */}
+      {selectedBillDetails && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+
+          <div
+            className={`max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border p-6 shadow-2xl ${
+              darkMode
+                ? 'border-slate-700 bg-slate-900 text-white'
+                : 'border-gray-200 bg-white text-gray-900'
+            }`}
+          >
+
+            {/* Modal Header */}
+            <div className="mb-6 flex items-center justify-between">
+
+              <div>
+                <h3 className="text-xl font-bold">
+                  Electricity Bill Details
+                </h3>
+
+                <p className={muted}>
+                  {months[selectedBillDetails.billing_month - 1]}{' '}
+                  {selectedBillDetails.billing_year}
+                </p>
+              </div>
+
+              <button
+                onClick={closeBillDetails}
+                className={`rounded-lg p-2 ${
+                  darkMode
+                    ? 'hover:bg-slate-800'
+                    : 'hover:bg-gray-100'
+                }`}
+                aria-label="Close bill details"
+              >
+                <X size={22} />
+              </button>
+
+            </div>
+
+            {/* Total Amount */}
+            <div className="mb-6 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 p-5 text-white">
+
+              <p className="text-sm text-blue-100">
+                Total Estimated Bill
+              </p>
+
+              <h2 className="mt-2 text-3xl font-bold">
+                {formatAmount(selectedBillDetails.estimated_amount)}
+              </h2>
+
+              <p className="mt-2 text-sm text-blue-100">
+                Status: {selectedBillDetails.status}
+              </p>
+
+            </div>
+
+            {/* Meter Readings */}
+            <div className="mb-6">
+
+              <h4 className="mb-3 flex items-center gap-2 font-semibold">
+                <Gauge size={18} className="text-blue-500" />
+                Meter Reading Details
+              </h4>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+
+                <div className={`rounded-xl border p-4 ${
+                  darkMode
+                    ? 'border-slate-700 bg-slate-800'
+                    : 'border-gray-200 bg-gray-50'
+                }`}>
+                  <p className={muted}>Opening Reading</p>
+
+                  <p className="mt-2 text-xl font-bold">
+                    {Number(selectedBillDetails.opening_reading).toLocaleString('en-IN')} kWh
+                  </p>
+
+                  <p className={`mt-1 ${muted}`}>
+                    {formatDate(selectedBillDetails.opening_reading_date)}
+                  </p>
+                </div>
+
+                <div className={`rounded-xl border p-4 ${
+                  darkMode
+                    ? 'border-slate-700 bg-slate-800'
+                    : 'border-gray-200 bg-gray-50'
+                }`}>
+                  <p className={muted}>Closing Reading</p>
+
+                  <p className="mt-2 text-xl font-bold">
+                    {Number(selectedBillDetails.closing_reading).toLocaleString('en-IN')} kWh
+                  </p>
+
+                  <p className={`mt-1 ${muted}`}>
+                    {formatDate(selectedBillDetails.closing_reading_date)}
+                  </p>
+                </div>
+
+              </div>
+
+              <div className={`mt-3 flex items-center justify-between rounded-xl p-4 ${
+                darkMode
+                  ? 'bg-emerald-900/20'
+                  : 'bg-emerald-50'
+              }`}>
+                <span className={muted}>
+                  Total Units Consumed
+                </span>
+
+                <span className="text-xl font-bold text-emerald-500">
+                  {Number(selectedBillDetails.consumed_units).toFixed(2)} kWh
+                </span>
+              </div>
+
+              {/* Saved Reading Validation */}
+              {selectedBillDetails.readings_match_saved_bill === false && (
+                <div className="mt-3 flex gap-2 rounded-xl bg-amber-100 p-3 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
+                  <AlertCircle size={18} className="shrink-0" />
+                  <span>
+                    Current meter readings differ from the readings used
+                    when this bill was saved. The saved bill amount is
+                    displayed, but the tariff breakdown is reconstructed
+                    from current data.
+                  </span>
+                </div>
+              )}
+
+            </div>
+
+            {/* Tariff Breakdown */}
+            <div className="mb-6">
+
+              <h4 className="mb-3 flex items-center gap-2 font-semibold">
+                <Calculator size={18} className="text-blue-500" />
+                Tariff Breakdown
+              </h4>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+
+                  <thead>
+                    <tr className={`border-b ${
+                      darkMode
+                        ? 'border-slate-700 text-slate-400'
+                        : 'border-gray-200 text-gray-500'
+                    }`}>
+                      <th className="px-2 py-3">Slab</th>
+                      <th className="px-2 py-3">Units</th>
+                      <th className="px-2 py-3">Rate</th>
+                      <th className="px-2 py-3">Amount</th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {(selectedBillDetails.breakdown || []).map((item, index) => (
+                      <tr
+                        key={index}
+                        className={`border-b ${
+                          darkMode
+                            ? 'border-slate-700'
+                            : 'border-gray-100'
+                        }`}
+                      >
+                        <td className="px-2 py-3">
+                          {item.from_unit} - {item.to_unit ?? 'Above'}
+                        </td>
+
+                        <td className="px-2 py-3">
+                          {Number(item.units).toFixed(2)}
+                        </td>
+
+                        <td className="px-2 py-3">
+                          {formatAmount(item.rate_per_unit)}
+                        </td>
+
+                        <td className="px-2 py-3 font-semibold">
+                          {formatAmount(item.amount)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+
+                </table>
+              </div>
+
+            </div>
+
+            {/* Final Amount */}
+            <div className={`rounded-xl border p-4 ${
+              darkMode
+                ? 'border-slate-700 bg-slate-800'
+                : 'border-gray-200 bg-gray-50'
+            }`}>
+              <div className="flex items-center justify-between">
+                <span className={muted}>
+                  Tariff Plan
+                </span>
+
+                <span className="font-medium">
+                  {selectedBillDetails.tariff_plan}
+                </span>
+              </div>
+
+              <div className="mt-3 flex items-center justify-between">
+                <span className="font-semibold">
+                  Estimated Total
+                </span>
+
+                <span className="text-2xl font-bold text-emerald-500">
+                  {formatAmount(selectedBillDetails.estimated_amount)}
+                </span>
+              </div>
+
+              <p className={`mt-3 text-xs ${muted}`}>
+                This is an estimated electricity bill based on the configured tariff plan.
+                It may differ from your actual electricity provider bill.
+              </p>
+            </div>
+
+            <button
+              onClick={closeBillDetails}
+              className="mt-5 w-full rounded-xl bg-blue-600 px-5 py-3 font-medium text-white transition hover:bg-blue-700"
+            >
+              Close Details
+            </button>
+
+          </div>
+        </div>
+      )}
 
     </div>
   )
