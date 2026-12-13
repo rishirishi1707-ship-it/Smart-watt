@@ -138,11 +138,9 @@ def add_reading(meter_id):
         reading_value=reading_value,
         reading_date=reading_date
     )
-
     try:
         db.session.add(reading)
         db.session.commit()
-
         return jsonify({
             "message": "Meter reading added successfully",
             "reading_id": reading.id,
@@ -156,29 +154,22 @@ def add_reading(meter_id):
             "reading_date": reading_date.isoformat(),
             "unit": "kWh"
         }), 201
-
     except Exception:
         db.session.rollback()
         return jsonify({"error": "Could not save meter reading"}), 500
-
-
 # 4. View all readings for a meter
 @meter_bp.route("/api/meters/<int:meter_id>/readings", methods=["GET"])
 def get_readings(meter_id):
     meter = db.session.get(Meter, meter_id)
-
     if not meter:
         return jsonify({"error": "Meter not found"}), 404
-
     readings = (
         MeterReading.query
         .filter_by(meter_id=meter_id)
         .order_by(MeterReading.reading_date.asc())
         .all()
     )
-
     result = []
-
     for index, reading in enumerate(readings):
         previous = readings[index - 1] if index > 0 else None
 
@@ -191,9 +182,40 @@ def get_readings(meter_id):
                 if previous else None
             )
         })
-
     return jsonify({
         "meter_id": meter_id,
         "total_readings": len(result),
         "readings": result
+    }), 200
+# 5. Get all meters for a user
+@meter_bp.route("/api/meters", methods=["GET"])
+def get_meters():
+    user_id = request.args.get("user_id", type=int)
+
+    if not user_id:
+        return jsonify({
+            "error": "user_id is required"
+        }), 400
+    user = db.session.get(User, user_id)
+    if not user:
+        return jsonify({
+            "error": "User not found"
+        }), 404
+    meters = (
+        Meter.query
+        .filter_by(user_id=user_id)
+        .order_by(Meter.id.asc())
+        .all()
+    )
+    return jsonify({
+        "status": "success",
+        "total_meters": len(meters),
+        "meters": [
+            {
+                "id": meter.id,
+                "meter_number": meter.meter_number,
+                "meter_name": meter.meter_name
+            }
+            for meter in meters
+        ]
     }), 200

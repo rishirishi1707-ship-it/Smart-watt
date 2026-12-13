@@ -31,6 +31,12 @@ def create_app():
     app.register_blueprint(catalogue_bp)
     from app.routes.wattage_scan_routes import wattage_scan_bp
     app.register_blueprint(wattage_scan_bp)
+    from app.routes.tariff_routes import tariff_bp
+    app.register_blueprint(tariff_bp)
+    from app.routes.bill_routes import bill_bp
+    app.register_blueprint(bill_bp)
+    from app.routes.advisor_routes import advisor_bp
+    app.register_blueprint(advisor_bp)
 
     with app.app_context():
         db.create_all()

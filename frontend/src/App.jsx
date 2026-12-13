@@ -1,365 +1,597 @@
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import WattageScanner from './components/WattageScanner'
 import ManualApplianceEntry from './components/ManualApplianceEntry'
 import SavedAppliances from './components/SavedAppliances'
 import UsageTracker from './components/UsageTracker'
+import MeterReading from './components/MeterReading'
+import BillHistory from './components/BillHistory'
+import EnergyAdvisor from './components/EnergyAdvisor'
+import Settings from './components/Settings'
 
 import {
   LayoutDashboard,
   Zap,
   Lightbulb,
-  Settings,
+  Settings as SettingsIcon,
   Sun,
   Moon,
   Bell,
   TrendingUp,
   Wallet,
   Plug,
-  Clock,
+  Receipt,
 } from 'lucide-react'
+
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+} from 'recharts'
 
 function App() {
   const [darkMode, setDarkMode] = useState(true)
   const [activePage, setActivePage] = useState('Dashboard')
   const [activeTab, setActiveTab] = useState('scanner')
 
-  const theme = darkMode
+  const [totalConsumption, setTotalConsumption] = useState(0)
+  const [monthlyData, setMonthlyData] = useState([])
+
+  const [estimatedBill, setEstimatedBill] = useState(null)
+  const [billMonth, setBillMonth] = useState('')
+
+  // Fetch Dashboard Data
+  useEffect(() => {
+    if (activePage !== 'Dashboard') return
+
+    const fetchDashboardData = async () => {
+      try {
+        // Fetch meters
+        const metersResponse = await fetch('/api/meters?user_id=1')
+        const metersData = await metersResponse.json()
+
+        if (!metersResponse.ok) {
+          throw new Error('Failed to fetch meters')
+        }
+
+        if (!metersData.meters || metersData.meters.length === 0) {
+          setTotalConsumption(0)
+          setMonthlyData([])
+          setEstimatedBill(null)
+          setBillMonth('')
+          return
+        }
+
+        const meterId = metersData.meters[0].id
+
+        // Fetch meter readings
+        const readingsResponse = await fetch(
+          `/api/meters/${meterId}/readings`
+        )
+
+        const readingsData = await readingsResponse.json()
+
+        if (!readingsResponse.ok) {
+          throw new Error('Failed to fetch readings')
+        }
+
+        const readings = readingsData.readings || []
+
+        // Calculate total consumption
+        const total = readings.reduce((sum, reading) => {
+          return sum + Number(reading.consumed_units || 0)
+        }, 0)
+
+        setTotalConsumption(total)
+
+        // Group consumption by month
+        const monthlyTotals = {}
+
+        readings.forEach((reading) => {
+          if (reading.consumed_units == null) return
+
+          const date = new Date(reading.reading_date + 'T00:00:00')
+
+          const monthKey = `${date.getFullYear()}-${String(
+            date.getMonth() + 1
+          ).padStart(2, '0')}`
+
+          const monthLabel = date.toLocaleString('en-IN', {
+            month: 'short',
+            year: 'numeric',
+          })
+
+          if (!monthlyTotals[monthKey]) {
+            monthlyTotals[monthKey] = {
+              month: monthLabel,
+              units: 0,
+            }
+          }
+
+          monthlyTotals[monthKey].units += Number(
+            reading.consumed_units
+          )
+        })
+
+        const chartData = Object.keys(monthlyTotals)
+          .sort()
+          .map((key) => ({
+            month: monthlyTotals[key].month,
+            units: Number(monthlyTotals[key].units.toFixed(2)),
+          }))
+
+        setMonthlyData(chartData)
+
+        // Fetch saved bills
+        const billsResponse = await fetch(
+          `/api/bills/?meter_id=${meterId}`
+        )
+
+        const billsData = await billsResponse.json()
+
+        if (!billsResponse.ok) {
+          throw new Error('Failed to fetch bills')
+        }
+
+        const bills = billsData.bills || []
+
+        if (bills.length > 0) {
+          const latestBill = bills[0]
+
+          setEstimatedBill(
+            Number(latestBill.estimated_amount)
+          )
+
+          const monthName = new Date(
+            latestBill.billing_year,
+            latestBill.billing_month - 1
+          ).toLocaleString('en-IN', {
+            month: 'long',
+            year: 'numeric',
+          })
+
+          setBillMonth(monthName)
+        } else {
+          setEstimatedBill(null)
+          setBillMonth('')
+        }
+
+      } catch (error) {
+        console.error('Dashboard fetch error:', error)
+      }
+    }
+
+    fetchDashboardData()
+  }, [activePage])
+
+  // Theme Styling
+  const bg = darkMode
     ? 'bg-slate-950 text-white'
     : 'bg-slate-100 text-slate-900'
+
+  const sidebar = darkMode
+    ? 'bg-slate-900 border-slate-800'
+    : 'bg-white border-slate-200'
 
   const card = darkMode
     ? 'bg-slate-900 border-slate-800'
     : 'bg-white border-slate-200'
 
-  const navigation = [
-    { label: 'Dashboard', icon: <LayoutDashboard /> },
-    { label: 'Consumption', icon: <Zap /> },
-    { label: 'Appliances', icon: <Plug /> },
-    { label: 'Energy Advisor', icon: <Lightbulb /> },
-    { label: 'Settings', icon: <Settings /> },
+  const mutedText = darkMode
+    ? 'text-slate-400'
+    : 'text-slate-500'
+
+  // Sidebar Navigation
+  const navItems = [
+    { label: 'Dashboard', icon: LayoutDashboard },
+    { label: 'Consumption', icon: Zap },
+    { label: 'Appliances', icon: Plug },
+    { label: 'Bill History', icon: Receipt },
+    { label: 'Energy Advisor', icon: Lightbulb },
+    { label: 'Settings', icon: SettingsIcon },
   ]
 
   return (
-    <div className={`min-h-screen ${theme}`}>
+    <div className={`min-h-screen flex ${bg}`}>
 
       {/* Sidebar */}
-      <aside className={`fixed left-0 top-0 hidden h-screen w-64 border-r p-6 lg:block ${card}`}>
-        <h1 className="mb-10 text-2xl font-bold text-emerald-400">
-          ⚡ Smart Watt
-        </h1>
+      <aside
+        className={`w-64 min-h-screen border-r p-5 hidden md:flex flex-col ${sidebar}`}
+      >
+        <div className="flex items-center gap-3 mb-10">
+          <div className="bg-emerald-500 p-2 rounded-xl">
+            <Zap size={25} className="text-white" />
+          </div>
 
-        <nav className="space-y-4">
-          {navigation.map((item) => (
+          <div>
+            <h1 className="text-xl font-bold">Smart Watt</h1>
+            <p className={`text-xs ${mutedText}`}>
+              Electricity Tracker
+            </p>
+          </div>
+        </div>
+
+        <nav className="space-y-2">
+          {navItems.map((item) => (
             <NavItem
               key={item.label}
-              icon={item.icon}
-              label={item.label}
+              item={item}
               active={activePage === item.label}
               onClick={() => setActivePage(item.label)}
               darkMode={darkMode}
             />
           ))}
         </nav>
+
+        {/* Energy Tip */}
+        <div
+          className={`mt-auto rounded-xl p-4 ${
+            darkMode ? 'bg-slate-800' : 'bg-slate-100'
+          }`}
+        >
+          <div className="flex items-center gap-2 text-emerald-500 mb-2">
+            <Lightbulb size={18} />
+            <span className="font-semibold text-sm">Energy Tip</span>
+          </div>
+
+          <p className={`text-xs leading-5 ${mutedText}`}>
+            Switch off unused appliances to reduce unnecessary electricity consumption.
+          </p>
+        </div>
       </aside>
 
       {/* Main Content */}
-      <main className="p-5 lg:ml-64 lg:p-10">
+      <main className="flex-1 min-w-0">
 
         {/* Header */}
-        <header className="mb-10 flex items-center justify-between">
+        <header
+          className={`border-b px-5 md:px-8 py-5 flex items-center justify-between ${sidebar}`}
+        >
           <div>
-            <p className="text-sm text-slate-400">
-              Electricity Management
+            <h2 className="text-2xl font-bold">{activePage}</h2>
+            <p className={`text-sm ${mutedText}`}>
+              Monitor and manage your electricity usage.
             </p>
-
-            <h2 className="text-3xl font-bold">
-              {activePage}
-            </h2>
           </div>
 
           <div className="flex items-center gap-3">
-
             <button
-              type="button"
-              className="rounded-xl border border-slate-500 p-3"
-              aria-label="Notifications"
+              className={`p-2 rounded-lg ${
+                darkMode ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+              }`}
+              title="Notifications"
             >
               <Bell size={20} />
             </button>
 
             <button
-              type="button"
               onClick={() => setDarkMode(!darkMode)}
-              className="rounded-xl border border-slate-500 p-3"
-              aria-label="Toggle theme"
+              className={`p-2 rounded-lg ${
+                darkMode ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+              }`}
+              title="Toggle theme"
             >
               {darkMode ? <Sun size={20} /> : <Moon size={20} />}
             </button>
-
           </div>
         </header>
 
-        {/* Dashboard */}
-        {activePage === 'Dashboard' && (
-          <>
-            <section className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="p-5 md:p-8">
 
-              <StatCard
-                title="Total Consumption"
-                value="0 kWh"
-                icon={<Zap />}
-                darkMode={darkMode}
-              />
+          {/* Dashboard */}
+          {activePage === 'Dashboard' && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
 
-              <StatCard
-                title="Estimated Bill"
-                value="₹0.00"
-                icon={<Wallet />}
-                darkMode={darkMode}
-              />
+                <StatCard
+                  title="Total Consumption"
+                  value={`${totalConsumption.toFixed(2)} kWh`}
+                  icon={Zap}
+                  color="text-emerald-500"
+                  card={card}
+                  mutedText={mutedText}
+                />
 
-              <StatCard
-                title="Appliances"
-                value="View Appliances"
-                icon={<Plug />}
-                onClick={() => setActivePage('Appliances')}
-                darkMode={darkMode}
-              />
+                <StatCard
+                  title="Estimated Bill"
+                  value={
+                    estimatedBill !== null
+                      ? `₹${estimatedBill.toFixed(2)}`
+                      : 'No bill yet'
+                  }
+                  subtitle={billMonth || 'Calculate a bill to see it here'}
+                  icon={Wallet}
+                  color="text-blue-500"
+                  card={card}
+                  mutedText={mutedText}
+                />
 
-              <StatCard
-                title="Energy Saved"
-                value="0 kWh"
-                icon={<TrendingUp />}
-                darkMode={darkMode}
-              />
+                <StatCard
+                  title="Appliances"
+                  value="Manage"
+                  icon={Plug}
+                  color="text-purple-500"
+                  card={card}
+                  mutedText={mutedText}
+                />
 
-            </section>
+                <StatCard
+                  title="Energy Saved"
+                  value="0 kWh"
+                  icon={TrendingUp}
+                  color="text-orange-500"
+                  card={card}
+                  mutedText={mutedText}
+                />
 
-            {/* Monthly Consumption */}
-            <section className={`mt-8 rounded-2xl border p-6 ${card}`}>
-              <h3 className="text-xl font-semibold">
-                Monthly Consumption
-              </h3>
-
-              <p className="mt-2 text-sm text-slate-400">
-                Your electricity usage analytics will appear here.
-              </p>
-
-              <div className="mt-8 flex h-48 items-center justify-center rounded-xl border border-dashed border-slate-500">
-                <p className="text-slate-400">
-                  Consumption chart coming soon
-                </p>
               </div>
-            </section>
 
-            {/* Energy Advisor */}
-            <section className={`mt-6 rounded-2xl border p-6 ${card}`}>
-              <h3 className="text-xl font-semibold">
-                Smart Energy Advisor
-              </h3>
+              {/* Monthly Consumption Chart */}
+              <section className={`mt-8 rounded-2xl border p-6 ${card}`}>
 
-              <p className="mt-3 text-slate-400">
-                Start tracking your electricity usage to receive
-                energy-saving recommendations.
-              </p>
-            </section>
-          </>
-        )}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-xl font-semibold">
+                      Monthly Consumption
+                    </h3>
 
-        {/* Appliances */}
-        {activePage === 'Appliances' && (
-          <section className={`rounded-2xl border p-6 ${card}`}>
+                    <p className={`mt-1 text-sm ${mutedText}`}>
+                      Track your electricity usage month by month.
+                    </p>
+                  </div>
 
-            <div className="mb-6">
-              <h3 className="text-xl font-bold">
-                Appliance Management
-              </h3>
+                  <div className="rounded-xl bg-emerald-500/10 px-4 py-2">
+                    <p className="text-xs text-emerald-500">
+                      Total recorded
+                    </p>
 
-              <p className="mt-2 text-sm text-slate-400">
-                Add appliances, scan wattage, manage saved appliances
-                and track daily electricity usage.
-              </p>
+                    <p className="text-lg font-bold text-emerald-500">
+                      {totalConsumption.toFixed(2)} kWh
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-8 h-80 w-full">
+                  {monthlyData.length > 0 ? (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart
+                        data={monthlyData}
+                        margin={{
+                          top: 25,
+                          right: 20,
+                          left: 0,
+                          bottom: 5,
+                        }}
+                        barCategoryGap="55%"
+                      >
+                        <CartesianGrid
+                          vertical={false}
+                          strokeDasharray="4 4"
+                          stroke={darkMode ? '#263449' : '#e2e8f0'}
+                        />
+
+                        <XAxis
+                          dataKey="month"
+                          axisLine={false}
+                          tickLine={false}
+                          tick={{
+                            fill: darkMode ? '#94a3b8' : '#64748b',
+                            fontSize: 13,
+                          }}
+                          dy={12}
+                        />
+
+                        <YAxis
+                          axisLine={false}
+                          tickLine={false}
+                          tick={{
+                            fill: darkMode ? '#94a3b8' : '#64748b',
+                            fontSize: 12,
+                          }}
+                          width={45}
+                          domain={[0, 'auto']}
+                        />
+
+                        <Tooltip
+                          cursor={{
+                            fill: darkMode ? '#1e293b' : '#f1f5f9',
+                          }}
+                          contentStyle={{
+                            backgroundColor: darkMode
+                              ? '#0f172a'
+                              : '#ffffff',
+                            border: `1px solid ${
+                              darkMode ? '#334155' : '#e2e8f0'
+                            }`,
+                            borderRadius: '12px',
+                            color: darkMode ? '#ffffff' : '#0f172a',
+                            padding: '12px',
+                          }}
+                          formatter={(value) => [
+                            `${Number(value).toFixed(2)} kWh`,
+                            'Consumption',
+                          ]}
+                        />
+
+                        <Bar
+                          dataKey="units"
+                          name="Consumption"
+                          fill="#10b981"
+                          barSize={65}
+                          radius={[8, 8, 0, 0]}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <div className="flex h-full items-center justify-center rounded-xl border border-dashed border-slate-500">
+                      <p className={`text-center text-sm ${mutedText}`}>
+                        No monthly consumption data yet.
+                        <br />
+                        Add meter readings on the Consumption page.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </section>
+            </>
+          )}
+
+          {/* Consumption */}
+          {activePage === 'Consumption' && (
+            <MeterReading darkMode={darkMode} />
+          )}
+
+          {/* Appliances */}
+          {activePage === 'Appliances' && (
+            <div>
+              <div
+                className={`flex flex-wrap gap-3 mb-6 border-b pb-4 ${
+                  darkMode ? 'border-slate-800' : 'border-slate-200'
+                }`}
+              >
+                <TabButton
+                  label="Image Scanner"
+                  active={activeTab === 'scanner'}
+                  onClick={() => setActiveTab('scanner')}
+                  darkMode={darkMode}
+                />
+
+                <TabButton
+                  label="Manual Entry"
+                  active={activeTab === 'manual'}
+                  onClick={() => setActiveTab('manual')}
+                  darkMode={darkMode}
+                />
+
+                <TabButton
+                  label="Usage Tracker"
+                  active={activeTab === 'usage'}
+                  onClick={() => setActiveTab('usage')}
+                  darkMode={darkMode}
+                />
+              </div>
+
+              {activeTab === 'scanner' && (
+                <WattageScanner darkMode={darkMode} />
+              )}
+
+              {activeTab === 'manual' && (
+                <ManualApplianceEntry darkMode={darkMode} />
+              )}
+
+              {activeTab === 'usage' && (
+                <UsageTracker darkMode={darkMode} />
+              )}
+
+              <div className="mt-8">
+                <SavedAppliances darkMode={darkMode} />
+              </div>
             </div>
+          )}
 
-            {/* Tabs */}
-            <div className="mb-6 flex flex-wrap gap-3">
+          {/* Bill History */}
+          {activePage === 'Bill History' && (
+            <BillHistory darkMode={darkMode} />
+          )}
 
-              {/* Image Scanner */}
-              <button
-                type="button"
-                onClick={() => setActiveTab('scanner')}
-                className={`flex items-center gap-2 rounded-xl px-5 py-3 font-semibold transition ${
-                  activeTab === 'scanner'
-                    ? 'bg-emerald-500 text-white'
-                    : darkMode
-                      ? 'border border-slate-700 text-slate-300 hover:bg-slate-800'
-                      : 'border border-slate-300 text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                <Zap size={18} />
-                Image Scanner
-              </button>
+          {/* Energy Advisor */}
+          {activePage === 'Energy Advisor' && (
+            <EnergyAdvisor darkMode={darkMode} />
+          )}
 
-              {/* Manual Entry */}
-              <button
-                type="button"
-                onClick={() => setActiveTab('manual')}
-                className={`flex items-center gap-2 rounded-xl px-5 py-3 font-semibold transition ${
-                  activeTab === 'manual'
-                    ? 'bg-emerald-500 text-white'
-                    : darkMode
-                      ? 'border border-slate-700 text-slate-300 hover:bg-slate-800'
-                      : 'border border-slate-300 text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                <Plug size={18} />
-                Manual Entry
-              </button>
+          {/* Settings */}
+          {activePage === 'Settings' && (
+            <Settings
+              darkMode={darkMode}
+              setDarkMode={setDarkMode}
+            />
+          )}
 
-              {/* Usage Tracker */}
-              <button
-                type="button"
-                onClick={() => setActiveTab('usage')}
-                className={`flex items-center gap-2 rounded-xl px-5 py-3 font-semibold transition ${
-                  activeTab === 'usage'
-                    ? 'bg-emerald-500 text-white'
-                    : darkMode
-                      ? 'border border-slate-700 text-slate-300 hover:bg-slate-800'
-                      : 'border border-slate-300 text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                <Clock size={18} />
-                Usage Tracker
-              </button>
-
-            </div>
-
-            {/* Image Scanner */}
-            {activeTab === 'scanner' && (
-              <WattageScanner />
-            )}
-
-            {/* Manual Entry */}
-            {activeTab === 'manual' && (
-              <ManualApplianceEntry darkMode={darkMode} />
-            )}
-
-            {/* Usage Tracker */}
-            {activeTab === 'usage' && (
-              <UsageTracker darkMode={darkMode} />
-            )}
-
-            {/* Saved Appliances */}
-            <SavedAppliances darkMode={darkMode} />
-
-          </section>
-        )}
-
-        {/* Consumption */}
-        {activePage === 'Consumption' && (
-          <section className={`rounded-2xl border p-6 ${card}`}>
-            <h3 className="text-xl font-semibold">
-              Electricity Consumption
-            </h3>
-
-            <p className="mt-3 text-slate-400">
-              Consumption analytics will be implemented next.
-            </p>
-          </section>
-        )}
-
-        {/* Energy Advisor */}
-        {activePage === 'Energy Advisor' && (
-          <section className={`rounded-2xl border p-6 ${card}`}>
-            <h3 className="text-xl font-semibold">
-              Smart Energy Advisor
-            </h3>
-
-            <p className="mt-3 text-slate-400">
-              Personalized energy-saving recommendations will appear here.
-            </p>
-          </section>
-        )}
-
-        {/* Settings */}
-        {activePage === 'Settings' && (
-          <section className={`rounded-2xl border p-6 ${card}`}>
-            <h3 className="text-xl font-semibold">
-              Settings
-            </h3>
-
-            <p className="mt-3 text-slate-400">
-              Application settings will be available here.
-            </p>
-          </section>
-        )}
-
+        </div>
       </main>
     </div>
   )
 }
 
-/* Navigation Item */
-function NavItem({ icon, label, active, onClick, darkMode }) {
+
+// Stat Card Component
+function StatCard({
+  title,
+  value,
+  subtitle,
+  icon: Icon,
+  color,
+  card,
+  mutedText,
+}) {
+  return (
+    <div className={`rounded-2xl border p-5 ${card}`}>
+      <div className="flex items-center justify-between">
+        <p className={`text-sm ${mutedText}`}>
+          {title}
+        </p>
+
+        <div className={`p-3 rounded-xl bg-slate-500/10 ${color}`}>
+          <Icon size={22} />
+        </div>
+      </div>
+
+      <h3 className="text-2xl font-bold mt-5">
+        {value}
+      </h3>
+
+      {subtitle && (
+        <p className={`text-xs mt-2 ${mutedText}`}>
+          {subtitle}
+        </p>
+      )}
+    </div>
+  )
+}
+
+
+// Sidebar Navigation Item
+function NavItem({ item, active, onClick, darkMode }) {
+  const Icon = item.icon
+
   return (
     <button
-      type="button"
       onClick={onClick}
-      className={`flex w-full items-center gap-3 rounded-xl p-3 text-left transition ${
+      className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition ${
         active
-          ? 'bg-emerald-500/15 text-emerald-400'
+          ? 'bg-emerald-500 text-white'
           : darkMode
-            ? 'text-slate-400 hover:bg-slate-800'
-            : 'text-slate-600 hover:bg-slate-200'
+            ? 'text-slate-400 hover:bg-slate-800 hover:text-white'
+            : 'text-slate-600 hover:bg-slate-100'
       }`}
     >
-      {icon}
-      {label}
+      <Icon size={19} />
+      {item.label}
     </button>
   )
 }
 
-/* Dashboard Statistics Card */
-function StatCard({ title, value, icon, onClick, darkMode }) {
-  const cardStyle = darkMode
-    ? 'border-slate-700 bg-slate-900 text-white'
-    : 'border-slate-200 bg-white text-slate-900'
 
-  const content = (
-    <>
-      <div className="mb-5 flex items-center justify-between">
-        <p className="text-sm text-slate-400">
-          {title}
-        </p>
-
-        <span className="text-emerald-400">
-          {icon}
-        </span>
-      </div>
-
-      <h3 className="text-2xl font-bold">
-        {value}
-      </h3>
-    </>
-  )
-
-  const className =
-    `w-full rounded-2xl border p-6 text-left transition ${cardStyle}`
-
-  return onClick ? (
+// Appliance Tab Button
+function TabButton({ label, active, onClick, darkMode }) {
+  return (
     <button
-      type="button"
       onClick={onClick}
-      className={`${className} cursor-pointer hover:border-emerald-500 hover:scale-[1.02]`}
+      className={`px-5 py-2.5 rounded-xl text-sm font-medium transition ${
+        active
+          ? 'bg-emerald-500 text-white'
+          : darkMode
+            ? 'bg-slate-500/10 text-slate-400 hover:bg-slate-500/20'
+            : 'bg-slate-200 text-slate-600 hover:bg-slate-300'
+      }`}
     >
-      {content}
+      {label}
     </button>
-  ) : (
-    <div className={className}>
-      {content}
-    </div>
   )
 }
 
