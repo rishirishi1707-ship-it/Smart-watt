@@ -1,6 +1,7 @@
 
 import { useEffect, useState } from 'react'
 import { Plus, Save, Zap } from 'lucide-react'
+import { apiUrl } from '../api'
 
 function ManualApplianceEntry({ darkMode }) {
   const [catalogue, setCatalogue] = useState([])
@@ -23,7 +24,7 @@ function ManualApplianceEntry({ darkMode }) {
   useEffect(() => {
     async function fetchCatalogue() {
       try {
-        const response = await fetch('/api/appliance-catalogue')
+        const response = await fetch(apiUrl('/api/appliance-catalogue'))
         const data = await response.json()
 
         if (!response.ok) {
@@ -97,7 +98,7 @@ function ManualApplianceEntry({ darkMode }) {
     setSaving(true)
 
     try {
-      const response = await fetch('/api/appliances', {
+      const response = await fetch(apiUrl('/api/appliances'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'

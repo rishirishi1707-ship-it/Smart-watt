@@ -10,6 +10,8 @@ import {
   Plug,
 } from 'lucide-react'
 
+import { apiUrl } from '../api'
+
 function EnergyAdvisor({ darkMode }) {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -26,7 +28,7 @@ function EnergyAdvisor({ darkMode }) {
     setError('')
 
     try {
-      const response = await fetch('/api/advisor/1')
+      const response = await fetch(apiUrl('/api/advisor/1'))
       const result = await response.json()
 
       if (!response.ok) {
@@ -49,7 +51,9 @@ function EnergyAdvisor({ darkMode }) {
     return (
       <div className={`rounded-2xl border p-10 text-center ${card}`}>
         <RefreshCw className="mx-auto animate-spin text-emerald-500" size={30} />
-        <p className={`mt-4 ${muted}`}>Analyzing your electricity usage...</p>
+        <p className={`mt-4 ${muted}`}>
+          Analyzing your electricity usage...
+        </p>
       </div>
     )
   }
@@ -301,7 +305,6 @@ function EnergyAdvisor({ darkMode }) {
     </div>
   )
 }
-
 
 function SummaryCard({
   title,

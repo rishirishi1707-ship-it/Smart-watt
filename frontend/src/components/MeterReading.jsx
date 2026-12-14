@@ -11,6 +11,8 @@ import {
   CheckCircle,
 } from 'lucide-react'
 
+import { apiUrl } from '../api'
+
 function getTodayDate() {
   const today = new Date()
   const offset = today.getTimezoneOffset()
@@ -47,7 +49,9 @@ export default function MeterReading({ darkMode = true }) {
     try {
       setLoading(true)
 
-      const response = await fetch('/api/meters?user_id=1')
+      const response = await fetch(
+        apiUrl('/api/meters?user_id=1')
+      )
       const data = await response.json()
 
       if (!response.ok) {
@@ -76,7 +80,7 @@ export default function MeterReading({ darkMode = true }) {
 
     try {
       const response = await fetch(
-        `/api/meters/${meterId}/readings`
+        apiUrl(`/api/meters/${meterId}/readings`)
       )
 
       const data = await response.json()
@@ -180,7 +184,7 @@ export default function MeterReading({ darkMode = true }) {
       setSaving(true)
 
       const response = await fetch(
-        `/api/meters/${selectedMeter}/readings`,
+        apiUrl(`/api/meters/${selectedMeter}/readings`),
         {
           method: 'POST',
           headers: {
@@ -288,7 +292,15 @@ export default function MeterReading({ darkMode = true }) {
                   className={`w-full p-3 rounded-xl border outline-none ${input}`}
                 >
                   {meters.map((meter) => (
-                    <option key={meter.id} value={meter.id}>
+                    <option
+                      key={meter.id}
+                      value={meter.id}
+                      className={
+                        isDark
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-white text-slate-900'
+                      }
+                    >
                       {meter.meter_name} ({meter.meter_number})
                     </option>
                   ))}

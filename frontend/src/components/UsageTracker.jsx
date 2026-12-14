@@ -9,6 +9,7 @@ import {
   RefreshCw,
   AlertCircle,
 } from 'lucide-react'
+import { apiUrl } from '../api'
 
 function getTodayDate() {
   const today = new Date()
@@ -60,7 +61,9 @@ function UsageTracker({ darkMode }) {
     setError('')
 
     try {
-      const response = await fetch('/api/appliances?user_id=1')
+      const response = await fetch(
+        apiUrl('/api/appliances?user_id=1')
+      )
       const data = await response.json()
 
       if (!response.ok) {
@@ -137,7 +140,7 @@ function UsageTracker({ darkMode }) {
 
       try {
         const response = await fetch(
-          `/api/appliances/${selectedId}/usage`,
+          apiUrl(`/api/appliances/${selectedId}/usage`),
           { signal: controller.signal }
         )
 
@@ -195,7 +198,7 @@ function UsageTracker({ darkMode }) {
 
     try {
       const response = await fetch(
-        `/api/appliances/${selectedId}/usage`,
+        apiUrl(`/api/appliances/${selectedId}/usage`),
         {
           method: 'POST',
           headers: {
@@ -226,7 +229,7 @@ function UsageTracker({ darkMode }) {
 
       // Refresh history after saving.
       const historyResponse = await fetch(
-        `/api/appliances/${selectedId}/usage`
+        apiUrl(`/api/appliances/${selectedId}/usage`)
       )
 
       const historyData = await historyResponse.json()

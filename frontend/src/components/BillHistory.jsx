@@ -1,5 +1,5 @@
-
 import { useEffect, useState } from 'react'
+import { apiUrl } from '../api'
 
 import {
   Receipt,
@@ -58,7 +58,7 @@ function BillHistory({ darkMode = true }) {
     : 'bg-white text-gray-900'
 
   const fetchMeters = async () => {
-    const response = await fetch('/api/meters?user_id=1')
+    const response = await fetch(apiUrl('/api/meters?user_id=1'))
     const data = await response.json()
 
     if (!response.ok) {
@@ -81,7 +81,7 @@ function BillHistory({ darkMode = true }) {
       return
     }
 
-    const response = await fetch(`/api/bills/?meter_id=${meterId}`)
+    const response = await fetch(apiUrl(`/api/bills/?meter_id=${meterId}`))
     const data = await response.json()
 
     if (!response.ok) {
@@ -103,7 +103,7 @@ function BillHistory({ darkMode = true }) {
       setPreviewError('')
 
       const response = await fetch(
-        `/api/meters/${meterId}/readings`
+        apiUrl(`/api/meters/${meterId}/readings`)
       )
 
       const data = await response.json()
@@ -308,7 +308,7 @@ function BillHistory({ darkMode = true }) {
       setMessage('')
       setSelectedBillDetails(null)
 
-      const response = await fetch('/api/bills/calculate', {
+      const response = await fetch(apiUrl('/api/bills/calculate'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -345,7 +345,7 @@ function BillHistory({ darkMode = true }) {
       setSelectedBillDetails(null)
 
       const response = await fetch(
-        `/api/bills/${bill.id}/details`
+        apiUrl(`/api/bills/${bill.id}/details`)
       )
 
       const data = await response.json()

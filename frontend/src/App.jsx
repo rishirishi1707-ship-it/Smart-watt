@@ -1,5 +1,6 @@
 
 import { useEffect, useState } from 'react'
+import { apiUrl } from './api'
 
 import WattageScanner from './components/WattageScanner'
 import ManualApplianceEntry from './components/ManualApplianceEntry'
@@ -86,7 +87,9 @@ function App() {
     const fetchDashboardData = async () => {
       try {
         // Fetch meters
-        const metersResponse = await fetch('/api/meters?user_id=1')
+        const metersResponse = await fetch(
+          apiUrl('/api/meters?user_id=1')
+        )
         const metersData = await metersResponse.json()
 
         if (!metersResponse.ok) {
@@ -106,7 +109,7 @@ function App() {
 
         // Fetch meter readings
         const readingsResponse = await fetch(
-          `/api/meters/${meterId}/readings`
+          apiUrl(`/api/meters/${meterId}/readings`)
         )
 
         const readingsData = await readingsResponse.json()
@@ -181,7 +184,7 @@ function App() {
 
         // Fetch saved bills
         const billsResponse = await fetch(
-          `/api/bills/?meter_id=${meterId}`
+          apiUrl(`/api/bills/?meter_id=${meterId}`)
         )
 
         const billsData = await billsResponse.json()

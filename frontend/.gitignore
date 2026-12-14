@@ -17,3 +17,11 @@ frontend/dist/
 # System
 .DS_Store
 Thumbs.db
+# Python environment files
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!backend/.env.example
+
+# Deployment

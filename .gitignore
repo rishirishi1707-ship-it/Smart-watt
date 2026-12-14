@@ -2,10 +2,13 @@
 backend/venv/
 backend/__pycache__/
 backend/**/*.pyc
+__pycache__/
+*.py[cod]
 
 # Environment variables
 .env
-backend/.env
+.env.*
+!backend/.env.example
 
 # React
 frontend/node_modules/

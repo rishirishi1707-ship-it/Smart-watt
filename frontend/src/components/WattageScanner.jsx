@@ -1,7 +1,8 @@
 
 import { useState } from 'react'
+import { apiUrl } from '../api'
 
-function WattageScanner() {
+function WattageScanner({ darkMode = true }) {
   const [image, setImage] = useState(null)
   const [preview, setPreview] = useState('')
   const [loading, setLoading] = useState(false)
@@ -16,6 +17,14 @@ function WattageScanner() {
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
   const [savedAppliance, setSavedAppliance] = useState(null)
+
+  const cardStyle = darkMode
+    ? 'bg-slate-950 border-slate-700 text-white'
+    : 'bg-white border-slate-200 text-slate-900'
+
+  const inputStyle = darkMode
+    ? 'bg-slate-900 border-slate-600 text-white'
+    : 'bg-white border-slate-300 text-slate-900'
 
   // Handle image selection
   const handleImageChange = (event) => {
@@ -75,7 +84,7 @@ function WattageScanner() {
       formData.append('image', image)
 
       const response = await fetch(
-        '/api/appliances/scan-wattage',
+        apiUrl('/api/appliances/scan-wattage'),
         {
           method: 'POST',
           body: formData,
@@ -141,7 +150,7 @@ function WattageScanner() {
     setSavedAppliance(null)
 
     try {
-      const response = await fetch('/api/appliances', {
+      const response = await fetch(apiUrl('/api/appliances'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -186,7 +195,7 @@ function WattageScanner() {
   }
 
   return (
-    <div className="max-w-3xl mx-auto p-6 space-y-6">
+    <div className={`mx-auto max-w-3xl space-y-6 rounded-xl p-6 ${cardStyle}`}>
 
       {/* Heading */}
       <div>
@@ -194,20 +203,20 @@ function WattageScanner() {
           Appliance Wattage Scanner
         </h2>
 
-        <p className="text-gray-500 mt-2">
+        <p className="mt-2 text-sm text-slate-400">
           Upload an appliance rating label to detect and
           save its wattage.
         </p>
       </div>
 
       {/* Image Upload */}
-      <div className="border-2 border-dashed border-gray-400 rounded-xl p-6 space-y-4">
+      <div className={`space-y-4 rounded-xl border-2 border-dashed p-6 ${darkMode ? 'border-slate-600' : 'border-slate-300'}`}>
 
         <input
           type="file"
           accept="image/jpeg,image/png,image/webp"
           onChange={handleImageChange}
-          className="w-full"
+          className="w-full text-sm"
         />
 
         {preview && (
@@ -222,7 +231,7 @@ function WattageScanner() {
           type="button"
           onClick={handleScan}
           disabled={!image || loading}
-          className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-lg disabled:opacity-50"
+          className="rounded-lg bg-blue-600 px-6 py-3 text-white transition hover:bg-blue-700 disabled:opacity-50"
         >
           {loading ? 'Scanning...' : 'Scan Wattage'}
         </button>
@@ -230,27 +239,27 @@ function WattageScanner() {
 
       {/* Error Message */}
       {error && (
-        <div className="p-3 rounded-lg bg-red-100 text-red-700">
+        <div className="rounded-lg bg-red-500/10 p-3 text-red-500">
           {error}
         </div>
       )}
 
       {/* Success Message */}
       {success && (
-        <div className="p-3 rounded-lg bg-green-100 text-green-700">
+        <div className="rounded-lg bg-green-500/10 p-3 text-green-500">
           {success}
         </div>
       )}
 
       {/* Scan Results */}
       {result && (
-        <div className="border rounded-xl p-5 space-y-4">
+        <div className={`space-y-4 rounded-xl border p-5 ${cardStyle}`}>
 
           <h3 className="text-xl font-semibold">
             Scan Results
           </h3>
 
-          <p className="text-gray-500">
+          <p className="text-sm text-slate-400">
             {result.message}
           </p>
 
@@ -264,7 +273,7 @@ function WattageScanner() {
 
                 {/* Appliance Name */}
                 <div>
-                  <label className="block mb-1 font-medium">
+                  <label className="mb-1 block font-medium">
                     Appliance Name
                   </label>
 
@@ -275,13 +284,13 @@ function WattageScanner() {
                       setApplianceName(e.target.value)
                     }
                     placeholder="Example: Ceiling Fan"
-                    className="border rounded-lg p-3 w-full"
+                    className={`w-full rounded-lg border p-3 ${inputStyle}`}
                   />
                 </div>
 
                 {/* Category */}
                 <div>
-                  <label className="block mb-1 font-medium">
+                  <label className="mb-1 block font-medium">
                     Category
                   </label>
 
@@ -292,13 +301,13 @@ function WattageScanner() {
                       setCategory(e.target.value)
                     }
                     placeholder="Example: Cooling"
-                    className="border rounded-lg p-3 w-full"
+                    className={`w-full rounded-lg border p-3 ${inputStyle}`}
                   />
                 </div>
 
                 {/* Wattage */}
                 <div>
-                  <label className="block mb-1 font-medium">
+                  <label className="mb-1 block font-medium">
                     Wattage (W)
                   </label>
 
@@ -311,13 +320,13 @@ function WattageScanner() {
                     onChange={(e) =>
                       setWattage(e.target.value)
                     }
-                    className="border rounded-lg p-3 w-full"
+                    className={`w-full rounded-lg border p-3 ${inputStyle}`}
                   />
                 </div>
 
                 {/* Quantity */}
                 <div>
-                  <label className="block mb-1 font-medium">
+                  <label className="mb-1 block font-medium">
                     Quantity
                   </label>
 
@@ -329,11 +338,11 @@ function WattageScanner() {
                     onChange={(e) =>
                       setQuantity(e.target.value)
                     }
-                    className="border rounded-lg p-3 w-full"
+                    className={`w-full rounded-lg border p-3 ${inputStyle}`}
                   />
                 </div>
 
-                <p className="text-sm text-gray-500">
+                <p className="text-sm text-slate-400">
                   Please verify the detected wattage against
                   the actual appliance rating label.
                 </p>
@@ -343,7 +352,7 @@ function WattageScanner() {
                   type="button"
                   onClick={handleSave}
                   disabled={saving}
-                  className="bg-green-600 hover:bg-green-700 text-white px-6 py-3 rounded-lg disabled:opacity-50"
+                  className="rounded-lg bg-green-600 px-6 py-3 text-white transition hover:bg-green-700 disabled:opacity-50"
                 >
                   {saving
                     ? 'Saving...'
@@ -352,13 +361,13 @@ function WattageScanner() {
 
                 {/* Saved Appliance Details */}
                 {savedAppliance && (
-                  <div className="mt-5 p-5 rounded-xl border border-green-500 bg-green-500/10 space-y-3">
+                  <div className="mt-5 space-y-3 rounded-xl border border-green-500 bg-green-500/10 p-5">
 
-                    <h3 className="text-lg font-bold text-green-600">
+                    <h3 className="text-lg font-bold text-green-500">
                       Appliance Saved Successfully!
                     </h3>
 
-                    <div className="border-t border-green-500/30 pt-3 space-y-2">
+                    <div className="space-y-2 border-t border-green-500/30 pt-3">
 
                       <p>
                         <strong>Appliance:</strong>{' '}
@@ -395,15 +404,15 @@ function WattageScanner() {
               </div>
             </>
           ) : (
-            <p className="text-orange-600">
+            <p className="text-orange-500">
               No wattage detected. Please try a clearer image.
             </p>
           )}
 
           {/* Extracted OCR Text */}
-          <div className="border-t pt-4">
+          <div className="border-t border-slate-500/20 pt-4">
 
-            <h4 className="font-semibold mb-2">
+            <h4 className="mb-2 font-semibold">
               Extracted Text
             </h4>
 
@@ -412,7 +421,7 @@ function WattageScanner() {
                 <li key={index}>
                   {line.text}
 
-                  <span className="text-gray-500">
+                  <span className="text-slate-400">
                     {' '}
                     ({Math.round(line.confidence * 100)}%)
                   </span>
