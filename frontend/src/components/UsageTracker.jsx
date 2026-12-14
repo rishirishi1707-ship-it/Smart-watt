@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   Clock,
   Zap,
@@ -37,67 +37,108 @@ function UsageTracker({ darkMode }) {
     (item) => String(item.id) === String(selectedId)
   )
 
-  const estimatedUnits = selectedAppliance && hoursUsed
-    ? (
-        Number(selectedAppliance.wattage) *
-        Number(selectedAppliance.quantity) *
-        Number(hoursUsed) / 1000
-      )
-    : 0
+  const estimatedUnits =
+    selectedAppliance && hoursUsed && Number(hoursUsed) > 0
+      ? (
+          Number(selectedAppliance.wattage) *
+          Number(selectedAppliance.quantity) *
+          Number(hoursUsed) / 1000
+        )
+      : 0
 
   const cardStyle = darkMode
     ? 'bg-slate-950 border-slate-700 text-white'
     : 'bg-white border-slate-200 text-slate-900'
 
   const inputStyle = darkMode
-    ? 'bg-slate-900 border-slate-600 text-white'
-    : 'bg-white border-slate-300 text-slate-900'
+    ? 'bg-slate-900 border-slate-600 text-white [color-scheme:dark]'
+    : 'bg-white border-slate-300 text-slate-900 [color-scheme:light]'
 
-  // Load saved appliances
-  useEffect(() => {
-    const fetchAppliances = async () => {
-      setLoading(true)
-      setError('')
+  // Fetch saved appliances
+  const fetchAppliances = useCallback(async () => {
+    setLoading(true)
+    setError('')
 
-      try {
-        const response = await fetch('/api/appliances?user_id=1')
-        const data = await response.json()
+    try {
+      const response = await fetch('/api/appliances?user_id=1')
+      const data = await response.json()
 
-        if (!response.ok) {
-          throw new Error(
-            data.error || data.message || 'Unable to load appliances.'
-          )
-        }
-
-        const list = data.appliances || []
-        setAppliances(list)
-
-        if (list.length > 0) {
-          setSelectedId(String(list[0].id))
-        }
-      } catch (err) {
-        setError(err.message)
-      } finally {
-        setLoading(false)
+      if (!response.ok) {
+        throw new Error(
+          data.error || data.message || 'Unable to load appliances.'
+        )
       }
-    }
 
-    fetchAppliances()
+      const list = Array.isArray(data.appliances)
+        ? data.appliances
+        : Array.isArray(data)
+          ? data
+          : []
+
+      setAppliances(list)
+
+      // Keep the existing selection if it still exists.
+      // Otherwise, select the first available appliance.
+      setSelectedId((currentId) => {
+        const stillExists = list.some(
+          (item) => String(item.id) === String(currentId)
+        )
+
+        if (stillExists) {
+          return currentId
+        }
+
+        return list.length > 0 ? String(list[0].id) : ''
+      })
+
+    } catch (err) {
+      setError(err.message)
+      setAppliances([])
+      setSelectedId('')
+    } finally {
+      setLoading(false)
+    }
   }, [])
 
-  // Load usage history for selected appliance
+  // Load appliances when the component opens.
+  // Also refresh when an appliance is added, edited or deleted.
+  useEffect(() => {
+    fetchAppliances()
+
+    const handleAppliancesUpdated = () => {
+      fetchAppliances()
+    }
+
+    window.addEventListener(
+      'appliances-updated',
+      handleAppliancesUpdated
+    )
+
+    return () => {
+      window.removeEventListener(
+        'appliances-updated',
+        handleAppliancesUpdated
+      )
+    }
+  }, [fetchAppliances])
+
+  // Load usage history for the selected appliance.
   useEffect(() => {
     if (!selectedId) {
       setHistory([])
       return
     }
 
+    const controller = new AbortController()
+
     const fetchHistory = async () => {
       setHistoryLoading(true)
+      setError('')
 
       try {
         const response = await fetch(
-          `/api/appliances/${selectedId}/usage`
+          `/api/appliances/${selectedId}/usage`,
+          { signal: controller.signal }
         )
 
         const data = await response.json()
@@ -109,22 +150,30 @@ function UsageTracker({ darkMode }) {
         }
 
         setHistory(data.usage_history || [])
+
       } catch (err) {
-        setError(err.message)
+        if (err.name !== 'AbortError') {
+          setError(err.message)
+          setHistory([])
+        }
       } finally {
-        setHistoryLoading(false)
+        if (!controller.signal.aborted) {
+          setHistoryLoading(false)
+        }
       }
     }
 
     fetchHistory()
+
+    return () => controller.abort()
   }, [selectedId])
 
-  // Save appliance usage
+  // Save appliance usage.
   const handleSaveUsage = async (event) => {
     event.preventDefault()
 
-    if (!selectedId) {
-      setError('Please select an appliance.')
+    if (!selectedId || !selectedAppliance) {
+      setError('Please select a saved appliance from the dropdown.')
       return
     }
 
@@ -168,12 +217,14 @@ function UsageTracker({ darkMode }) {
       }
 
       setSuccess(
-        `Usage recorded successfully! Estimated consumption: ${Number(data.estimated_units).toFixed(3)} kWh`
+        `Usage recorded successfully! Estimated consumption: ${Number(
+          data.estimated_units
+        ).toFixed(3)} kWh`
       )
 
       setHoursUsed('')
 
-      // Refresh usage history
+      // Refresh history after saving.
       const historyResponse = await fetch(
         `/api/appliances/${selectedId}/usage`
       )
@@ -218,7 +269,7 @@ function UsageTracker({ darkMode }) {
       )}
 
       {/* No appliances */}
-      {!loading && appliances.length === 0 && !error && (
+      {!loading && appliances.length === 0 && (
         <div className={`rounded-xl border p-6 text-center ${cardStyle}`}>
           <Zap size={30} className="mx-auto mb-3 text-slate-400" />
 
@@ -229,6 +280,15 @@ function UsageTracker({ darkMode }) {
           <p className="mt-2 text-sm text-slate-400">
             Add an appliance before recording its usage.
           </p>
+
+          <button
+            type="button"
+            onClick={fetchAppliances}
+            className="mt-4 inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700"
+          >
+            <RefreshCw size={16} />
+            Refresh Appliances
+          </button>
         </div>
       )}
 
@@ -239,9 +299,21 @@ function UsageTracker({ darkMode }) {
           className={`rounded-xl border p-6 space-y-5 ${cardStyle}`}
         >
 
-          <h3 className="text-lg font-semibold">
-            Record Daily Usage
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-lg font-semibold">
+              Record Daily Usage
+            </h3>
+
+            <button
+              type="button"
+              onClick={fetchAppliances}
+              disabled={loading}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-500/30 px-3 py-2 text-sm transition hover:bg-slate-500/10 disabled:opacity-50"
+            >
+              <RefreshCw size={15} />
+              Refresh List
+            </button>
+          </div>
 
           {/* Appliance Selection */}
           <div>
@@ -256,18 +328,29 @@ function UsageTracker({ darkMode }) {
                 setError('')
                 setSuccess('')
               }}
-              className={`w-full rounded-lg border p-3 ${inputStyle}`}
+              required
+              className={`w-full rounded-lg border p-3 outline-none focus:border-emerald-500 ${inputStyle}`}
             >
+              <option value="" disabled>
+                -- Select a saved appliance --
+              </option>
+
               {appliances.map((appliance) => (
                 <option
                   key={appliance.id}
-                  value={appliance.id}
+                  value={String(appliance.id)}
                 >
                   {appliance.appliance_name} - {appliance.wattage} W
                   (Qty: {appliance.quantity})
                 </option>
               ))}
             </select>
+
+            {selectedAppliance && (
+              <p className="mt-2 text-xs text-emerald-500">
+                Selected: {selectedAppliance.appliance_name}
+              </p>
+            )}
           </div>
 
           {/* Usage Date */}
@@ -280,6 +363,7 @@ function UsageTracker({ darkMode }) {
             <input
               type="date"
               value={usageDate}
+              max={getTodayDate()}
               onChange={(e) => setUsageDate(e.target.value)}
               className={`w-full rounded-lg border p-3 ${inputStyle}`}
               required
@@ -311,7 +395,6 @@ function UsageTracker({ darkMode }) {
 
           {/* Estimated Consumption */}
           <div className="rounded-xl bg-emerald-500/10 p-5">
-
             <div className="flex items-center gap-2 text-emerald-500">
               <Zap size={20} />
 
@@ -330,7 +413,9 @@ function UsageTracker({ darkMode }) {
 
             {selectedAppliance && (
               <p className="mt-2 text-xs text-slate-400">
-                {selectedAppliance.wattage} W × {selectedAppliance.quantity} × {hoursUsed || 0} hours
+                {selectedAppliance.wattage} W ×{' '}
+                {selectedAppliance.quantity} ×{' '}
+                {hoursUsed || 0} hours
               </p>
             )}
           </div>
@@ -338,7 +423,7 @@ function UsageTracker({ darkMode }) {
           {/* Save Button */}
           <button
             type="submit"
-            disabled={saving || !selectedId}
+            disabled={saving || !selectedId || !selectedAppliance}
             className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-5 py-3 font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
           >
             <Save size={18} />
@@ -352,7 +437,7 @@ function UsageTracker({ darkMode }) {
       {error && (
         <div className="flex items-center gap-2 rounded-lg bg-red-500/10 p-4 text-red-500">
           <AlertCircle size={19} />
-          {error}
+          <span>{error}</span>
         </div>
       )}
 
@@ -374,7 +459,10 @@ function UsageTracker({ darkMode }) {
             </h3>
 
             {historyLoading && (
-              <RefreshCw size={17} className="animate-spin text-slate-400" />
+              <RefreshCw
+                size={17}
+                className="animate-spin text-slate-400"
+              />
             )}
           </div>
 
@@ -386,13 +474,11 @@ function UsageTracker({ darkMode }) {
 
           {history.length > 0 && (
             <div className="space-y-3">
-
               {history.map((record) => (
                 <div
                   key={record.id}
                   className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-500/20 p-4"
                 >
-
                   <div>
                     <p className="font-medium">
                       {record.usage_date}
@@ -412,10 +498,8 @@ function UsageTracker({ darkMode }) {
                       Estimated consumption
                     </p>
                   </div>
-
                 </div>
               ))}
-
             </div>
           )}
 

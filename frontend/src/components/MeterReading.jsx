@@ -85,7 +85,11 @@ export default function MeterReading({ darkMode = true }) {
         throw new Error(data.error || 'Unable to load reading history')
       }
 
-      setReadings(data.readings || [])
+      const sortedReadings = [...(data.readings || [])].sort(
+        (a, b) => a.reading_date.localeCompare(b.reading_date)
+      )
+
+      setReadings(sortedReadings)
     } catch (err) {
       setError(err.message)
     }
@@ -107,6 +111,19 @@ export default function MeterReading({ darkMode = true }) {
     ? readings[readings.length - 1]
     : null
 
+  // Find readings immediately before and after the selected date.
+  const previousReading = readings
+    .filter((item) => item.reading_date < readingDate)
+    .at(-1)
+
+  const nextReading = readings.find(
+    (item) => item.reading_date > readingDate
+  )
+
+  const readingOnSelectedDate = readings.find(
+    (item) => item.reading_date === readingDate
+  )
+
   const handleSubmit = async (e) => {
     e.preventDefault()
 
@@ -120,7 +137,11 @@ export default function MeterReading({ darkMode = true }) {
 
     const value = Number(readingValue)
 
-    if (!readingValue || !Number.isFinite(value) || value < 0) {
+    if (
+      readingValue.trim() === '' ||
+      !Number.isFinite(value) ||
+      value < 0
+    ) {
       setError('Enter a valid non-negative meter reading.')
       return
     }
@@ -130,16 +151,29 @@ export default function MeterReading({ darkMode = true }) {
       return
     }
 
-    if (latestReading) {
-      if (readingDate <= latestReading.reading_date) {
-        setError('Reading date must be later than the latest saved reading.')
-        return
-      }
+    if (readingOnSelectedDate) {
+      setError('A meter reading already exists for this date.')
+      return
+    }
 
-      if (value < latestReading.reading_value) {
-        setError('New reading cannot be lower than the previous reading.')
-        return
-      }
+    if (
+      previousReading &&
+      value < Number(previousReading.reading_value)
+    ) {
+      setError(
+        `Reading cannot be lower than the previous reading (${previousReading.reading_value} kWh).`
+      )
+      return
+    }
+
+    if (
+      nextReading &&
+      value > Number(nextReading.reading_value)
+    ) {
+      setError(
+        `Reading cannot be higher than the next reading (${nextReading.reading_value} kWh).`
+      )
+      return
     }
 
     try {
@@ -165,13 +199,11 @@ export default function MeterReading({ darkMode = true }) {
         throw new Error(data.error || 'Unable to save meter reading')
       }
 
-      if (data.consumed_units === null) {
-        setSuccess('First meter reading saved successfully. It will be used as your baseline.')
-      } else {
-        setSuccess(
-          `Reading saved! Consumption since previous reading: ${Number(data.consumed_units).toFixed(3)} kWh`
-        )
-      }
+      setSuccess(
+        data.consumed_units === null
+          ? 'First meter reading saved successfully. It will be used as your baseline.'
+          : `Reading saved! Consumption since previous reading: ${Number(data.consumed_units).toFixed(3)} kWh`
+      )
 
       setReadingValue('')
       await fetchReadings(selectedMeter)
@@ -199,7 +231,9 @@ export default function MeterReading({ darkMode = true }) {
     <div className="space-y-6">
 
       <div>
-        <h2 className="text-2xl font-bold">Electricity Meter Readings</h2>
+        <h2 className="text-2xl font-bold">
+          Electricity Meter Readings
+        </h2>
         <p className={`mt-1 ${muted}`}>
           Record your actual electricity meter readings and track consumption.
         </p>
@@ -207,14 +241,14 @@ export default function MeterReading({ darkMode = true }) {
 
       {error && (
         <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/30 text-red-500 flex gap-2">
-          <AlertCircle size={20} />
+          <AlertCircle size={20} className="shrink-0" />
           {error}
         </div>
       )}
 
       {success && (
         <div className="p-4 rounded-xl bg-green-500/10 border border-green-500/30 text-green-500 flex gap-2">
-          <CheckCircle size={20} />
+          <CheckCircle size={20} className="shrink-0" />
           {success}
         </div>
       )}
@@ -232,7 +266,9 @@ export default function MeterReading({ darkMode = true }) {
           <div className={`p-6 rounded-2xl border ${card}`}>
             <div className="flex items-center gap-2 mb-5">
               <Plus className="text-blue-500" />
-              <h3 className="text-lg font-semibold">Add Meter Reading</h3>
+              <h3 className="text-lg font-semibold">
+                Add Meter Reading
+              </h3>
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4">
@@ -244,7 +280,11 @@ export default function MeterReading({ darkMode = true }) {
 
                 <select
                   value={selectedMeter}
-                  onChange={(e) => setSelectedMeter(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedMeter(e.target.value)
+                    setError('')
+                    setSuccess('')
+                  }}
                   className={`w-full p-3 rounded-xl border outline-none ${input}`}
                 >
                   {meters.map((meter) => (
@@ -283,7 +323,11 @@ export default function MeterReading({ darkMode = true }) {
                     type="date"
                     max={getTodayDate()}
                     value={readingDate}
-                    onChange={(e) => setReadingDate(e.target.value)}
+                    onChange={(e) => {
+                      setReadingDate(e.target.value)
+                      setError('')
+                      setSuccess('')
+                    }}
                     className={`w-full p-3 rounded-xl border outline-none ${input}`}
                     required
                   />
@@ -291,10 +335,34 @@ export default function MeterReading({ darkMode = true }) {
 
               </div>
 
-              {latestReading && (
+              {previousReading || nextReading ? (
                 <div className={`p-4 rounded-xl ${isDark ? 'bg-blue-500/10' : 'bg-blue-50'}`}>
                   <p className={`text-sm ${muted}`}>
-                    Previous meter reading
+                    Chronological validation
+                  </p>
+
+                  {previousReading && (
+                    <p className="text-sm mt-2">
+                      Previous: <strong>{Number(previousReading.reading_value).toFixed(3)} kWh</strong>
+                      <span className={muted}> ({previousReading.reading_date})</span>
+                    </p>
+                  )}
+
+                  {nextReading && (
+                    <p className="text-sm mt-1">
+                      Next: <strong>{Number(nextReading.reading_value).toFixed(3)} kWh</strong>
+                      <span className={muted}> ({nextReading.reading_date})</span>
+                    </p>
+                  )}
+
+                  <p className={`text-xs mt-2 ${muted}`}>
+                    The new reading must fit between these values.
+                  </p>
+                </div>
+              ) : latestReading && (
+                <div className={`p-4 rounded-xl ${isDark ? 'bg-blue-500/10' : 'bg-blue-50'}`}>
+                  <p className={`text-sm ${muted}`}>
+                    Latest saved reading
                   </p>
                   <p className="text-xl font-bold">
                     {Number(latestReading.reading_value).toFixed(3)} kWh
@@ -369,13 +437,13 @@ export default function MeterReading({ darkMode = true }) {
                 No readings recorded yet. Add your first reading above.
               </p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm text-left">
+              <div className="w-full overflow-x-auto overscroll-x-contain">
+                <table className="w-full min-w-[560px] text-sm text-left">
                   <thead className={muted}>
                     <tr className="border-b border-gray-500/20">
-                      <th className="py-3 pr-4">Date</th>
-                      <th className="py-3 pr-4">Meter Reading</th>
-                      <th className="py-3">Consumption</th>
+                      <th className="py-3 pr-4 whitespace-nowrap">Date</th>
+                      <th className="py-3 pr-4 whitespace-nowrap">Meter Reading</th>
+                      <th className="py-3 whitespace-nowrap">Consumption</th>
                     </tr>
                   </thead>
 
@@ -385,18 +453,18 @@ export default function MeterReading({ darkMode = true }) {
                         key={reading.id}
                         className="border-b border-gray-500/10"
                       >
-                        <td className="py-4 pr-4">
-                          <span className="flex items-center gap-2">
-                            <CalendarDays size={15} />
+                        <td className="py-4 pr-4 whitespace-nowrap">
+                          <span className="flex items-center gap-2 whitespace-nowrap">
+                            <CalendarDays size={15} className="shrink-0" />
                             {reading.reading_date}
                           </span>
                         </td>
 
-                        <td className="py-4 pr-4 font-semibold">
+                        <td className="py-4 pr-4 font-semibold whitespace-nowrap">
                           {Number(reading.reading_value).toFixed(3)} kWh
                         </td>
 
-                        <td className="py-4">
+                        <td className="py-4 whitespace-nowrap">
                           {reading.consumed_units === null
                             ? 'Baseline'
                             : `${Number(reading.consumed_units).toFixed(3)} kWh`}

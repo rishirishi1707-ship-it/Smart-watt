@@ -9,6 +9,7 @@ import MeterReading from './components/MeterReading'
 import BillHistory from './components/BillHistory'
 import EnergyAdvisor from './components/EnergyAdvisor'
 import Settings from './components/Settings'
+import NotificationCenter from './components/NotificationCenter'
 
 import {
   LayoutDashboard,
@@ -17,11 +18,12 @@ import {
   Settings as SettingsIcon,
   Sun,
   Moon,
-  Bell,
   TrendingUp,
   Wallet,
   Plug,
   Receipt,
+  Menu,
+  X,
 } from 'lucide-react'
 
 import {
@@ -44,6 +46,9 @@ function App() {
   const [activePage, setActivePage] = useState('Dashboard')
   const [activeTab, setActiveTab] = useState('scanner')
 
+  // Mobile sidebar state
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+
   const [totalConsumption, setTotalConsumption] = useState(0)
   const [monthlyData, setMonthlyData] = useState([])
   const [recentReadings, setRecentReadings] = useState([])
@@ -58,6 +63,21 @@ function App() {
       darkMode ? 'dark' : 'light'
     )
   }, [darkMode])
+
+  // Close mobile menu when Escape is pressed
+  useEffect(() => {
+    const handleEscape = (event) => {
+      if (event.key === 'Escape') {
+        setMobileMenuOpen(false)
+      }
+    }
+
+    window.addEventListener('keydown', handleEscape)
+
+    return () => {
+      window.removeEventListener('keydown', handleEscape)
+    }
+  }, [])
 
   // Fetch Dashboard Data
   useEffect(() => {
@@ -106,10 +126,10 @@ function App() {
         // Get latest five readings and identify previous readings
         const latestReadings = sortedReadings
           .slice(0, 5)
-          .map((reading, index, arr) => ({
+          .map((reading, index) => ({
             ...reading,
             previous_reading_value:
-              arr[index + 1]?.reading_value ?? null,
+              sortedReadings[index + 1]?.reading_value ?? null,
           }))
 
         setRecentReadings(latestReadings)
@@ -228,92 +248,148 @@ function App() {
     { label: 'Settings', icon: SettingsIcon },
   ]
 
+  // Navigate and close mobile menu
+  const handleNavigation = (page) => {
+    setActivePage(page)
+    setMobileMenuOpen(false)
+  }
+
   return (
     <div className={`min-h-screen flex ${bg}`}>
 
-      {/* Sidebar */}
+      {/* Desktop Sidebar */}
       <aside
-        className={`w-64 min-h-screen border-r p-5 hidden md:flex flex-col ${sidebar}`}
+        className={`w-64 min-h-screen border-r p-5 hidden md:flex flex-col shrink-0 ${sidebar}`}
       >
-        <div className="flex items-center gap-3 mb-10">
-          <div className="bg-emerald-500 p-2 rounded-xl">
-            <Zap size={25} className="text-white" />
-          </div>
-
-          <div>
-            <h1 className="text-xl font-bold">Smart Watt</h1>
-            <p className={`text-xs ${mutedText}`}>
-              Electricity Tracker
-            </p>
-          </div>
-        </div>
-
-        <nav className="space-y-2">
-          {navItems.map((item) => (
-            <NavItem
-              key={item.label}
-              item={item}
-              active={activePage === item.label}
-              onClick={() => setActivePage(item.label)}
-              darkMode={darkMode}
-            />
-          ))}
-        </nav>
-
-        {/* Energy Tip */}
-        <div
-          className={`mt-auto rounded-xl p-4 ${
-            darkMode ? 'bg-slate-800' : 'bg-slate-100'
-          }`}
-        >
-          <div className="flex items-center gap-2 text-emerald-500 mb-2">
-            <Lightbulb size={18} />
-            <span className="font-semibold text-sm">Energy Tip</span>
-          </div>
-
-          <p className={`text-xs leading-5 ${mutedText}`}>
-            Switch off unused appliances to reduce unnecessary electricity consumption.
-          </p>
-        </div>
+        <SidebarContent
+          navItems={navItems}
+          activePage={activePage}
+          onNavigate={handleNavigation}
+          darkMode={darkMode}
+          mutedText={mutedText}
+        />
       </aside>
+
+      {/* Mobile Sidebar Overlay */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 md:hidden">
+
+          {/* Background Overlay */}
+          <button
+            type="button"
+            aria-label="Close navigation menu"
+            onClick={() => setMobileMenuOpen(false)}
+            className="absolute inset-0 w-full h-full bg-black/60"
+          />
+
+          {/* Mobile Drawer */}
+          <aside
+            className={`relative z-10 flex flex-col w-72 max-w-[85vw] h-full border-r p-5 shadow-2xl ${sidebar}`}
+          >
+
+            {/* Mobile Drawer Header */}
+            <div className="flex items-center justify-between mb-10">
+
+              <div className="flex items-center gap-3">
+                <div className="bg-emerald-500 p-2 rounded-xl">
+                  <Zap size={25} className="text-white" />
+                </div>
+
+                <div>
+                  <h1 className="text-xl font-bold">Smart Watt</h1>
+                  <p className={`text-xs ${mutedText}`}>
+                    Electricity Tracker
+                  </p>
+                </div>
+              </div>
+
+              <button
+                onClick={() => setMobileMenuOpen(false)}
+                className={`p-2 rounded-lg ${
+                  darkMode
+                    ? 'hover:bg-slate-800'
+                    : 'hover:bg-slate-100'
+                }`}
+                aria-label="Close menu"
+                title="Close menu"
+              >
+                <X size={22} />
+              </button>
+
+            </div>
+
+            <SidebarContent
+              navItems={navItems}
+              activePage={activePage}
+              onNavigate={handleNavigation}
+              darkMode={darkMode}
+              mutedText={mutedText}
+            />
+
+          </aside>
+        </div>
+      )}
 
       {/* Main Content */}
       <main className="flex-1 min-w-0">
 
         {/* Header */}
         <header
-          className={`border-b px-5 md:px-8 py-5 flex items-center justify-between ${sidebar}`}
+          className={`border-b px-4 md:px-8 py-4 md:py-5 flex items-center justify-between gap-3 ${sidebar}`}
         >
-          <div>
-            <h2 className="text-2xl font-bold">{activePage}</h2>
-            <p className={`text-sm ${mutedText}`}>
-              Monitor and manage your electricity usage.
-            </p>
-          </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+
+            {/* Mobile Hamburger Button */}
             <button
-              className={`p-2 rounded-lg ${
-                darkMode ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+              onClick={() => setMobileMenuOpen(true)}
+              className={`md:hidden shrink-0 p-2 rounded-lg ${
+                darkMode
+                  ? 'hover:bg-slate-800'
+                  : 'hover:bg-slate-100'
               }`}
-              title="Notifications"
+              aria-label="Open navigation menu"
+              aria-expanded={mobileMenuOpen}
+              title="Open menu"
             >
-              <Bell size={20} />
+              <Menu size={24} />
             </button>
 
+            <div className="min-w-0">
+              <h2 className="text-xl md:text-2xl font-bold truncate">
+                {activePage}
+              </h2>
+
+              <p className={`text-xs md:text-sm ${mutedText}`}>
+                Monitor and manage your electricity usage.
+              </p>
+            </div>
+
+          </div>
+
+          <div className="flex items-center gap-1 md:gap-3 shrink-0">
+
+            {/* Notification Centre */}
+            <NotificationCenter darkMode={darkMode} />
+
+            {/* Theme Toggle */}
             <button
               onClick={() => setDarkMode(!darkMode)}
               className={`p-2 rounded-lg ${
-                darkMode ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+                darkMode
+                  ? 'hover:bg-slate-800'
+                  : 'hover:bg-slate-100'
               }`}
               title="Toggle theme"
+              aria-label="Toggle theme"
             >
               {darkMode ? <Sun size={20} /> : <Moon size={20} />}
             </button>
+
           </div>
         </header>
 
-        <div className="p-5 md:p-8">
+        <div className="p-4 md:p-8">
 
           {/* Dashboard */}
           {activePage === 'Dashboard' && (
@@ -364,7 +440,7 @@ function App() {
               </div>
 
               {/* Monthly Consumption Chart */}
-              <section className={`mt-8 rounded-2xl border p-6 ${card}`}>
+              <section className={`mt-8 rounded-2xl border p-4 md:p-6 ${card}`}>
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
@@ -472,7 +548,7 @@ function App() {
               </section>
 
               {/* Recent Meter Readings */}
-              <section className={`mt-8 rounded-2xl border p-6 ${card}`}>
+              <section className={`mt-8 rounded-2xl border p-4 md:p-6 ${card}`}>
                 <div className="mb-6">
                   <h3 className="text-xl font-semibold">
                     Recent Meter Readings
@@ -637,6 +713,63 @@ function App() {
         </div>
       </main>
     </div>
+  )
+}
+
+
+// Reusable Sidebar Content
+function SidebarContent({
+  navItems,
+  activePage,
+  onNavigate,
+  darkMode,
+  mutedText,
+}) {
+  return (
+    <>
+      {/* Branding */}
+      <div className="flex items-center gap-3 mb-10">
+        <div className="bg-emerald-500 p-2 rounded-xl">
+          <Zap size={25} className="text-white" />
+        </div>
+
+        <div>
+          <h1 className="text-xl font-bold">Smart Watt</h1>
+          <p className={`text-xs ${mutedText}`}>
+            Electricity Tracker
+          </p>
+        </div>
+      </div>
+
+      {/* Navigation */}
+      <nav className="space-y-2">
+        {navItems.map((item) => (
+          <NavItem
+            key={item.label}
+            item={item}
+            active={activePage === item.label}
+            onClick={() => onNavigate(item.label)}
+            darkMode={darkMode}
+          />
+        ))}
+      </nav>
+
+      {/* Energy Tip */}
+      <div
+        className={`mt-auto rounded-xl p-4 ${
+          darkMode ? 'bg-slate-800' : 'bg-slate-100'
+        }`}
+      >
+        <div className="flex items-center gap-2 text-emerald-500 mb-2">
+          <Lightbulb size={18} />
+          <span className="font-semibold text-sm">Energy Tip</span>
+        </div>
+
+        <p className={`text-xs leading-5 ${mutedText}`}>
+          Switch off unused appliances to reduce unnecessary electricity consumption.
+        </p>
+      </div>
+    </>
   )
 }
 

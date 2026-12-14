@@ -16,12 +16,14 @@ function SavedAppliances({ darkMode }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [editingId, setEditingId] = useState(null)
+
   const [editForm, setEditForm] = useState({
     appliance_name: '',
     category: '',
     wattage: '',
     quantity: '1',
   })
+
   const [actionLoadingId, setActionLoadingId] = useState(null)
 
   const fetchAppliances = useCallback(async () => {
@@ -36,7 +38,12 @@ function SavedAppliances({ darkMode }) {
         throw new Error(data.message || 'Unable to retrieve appliances.')
       }
 
-      setAppliances(data.appliances || [])
+      // Newest appliance IDs appear first.
+      const sortedAppliances = [...(data.appliances || [])].sort(
+        (a, b) => Number(b.id) - Number(a.id)
+      )
+
+      setAppliances(sortedAppliances)
     } catch (err) {
       setError(err.message)
     } finally {
@@ -153,10 +160,7 @@ function SavedAppliances({ darkMode }) {
 
       setEditingId(null)
 
-      window.dispatchEvent(
-        new Event('appliances-updated')
-      )
-
+      window.dispatchEvent(new Event('appliances-updated'))
     } catch (err) {
       setError(err.message)
     } finally {
@@ -195,10 +199,7 @@ function SavedAppliances({ darkMode }) {
         setEditingId(null)
       }
 
-      window.dispatchEvent(
-        new Event('appliances-updated')
-      )
-
+      window.dispatchEvent(new Event('appliances-updated'))
     } catch (err) {
       setError(err.message)
     } finally {
@@ -226,7 +227,7 @@ function SavedAppliances({ darkMode }) {
           </h2>
 
           <p className="mt-1 text-sm text-slate-400">
-            Appliances retrieved from your database.
+            Newly added appliances appear first.
           </p>
         </div>
 
@@ -254,7 +255,7 @@ function SavedAppliances({ darkMode }) {
       {/* Error */}
       {!loading && error && (
         <div className="mb-4 flex items-center gap-2 rounded-xl bg-red-500/10 p-4 text-red-500">
-          <AlertCircle size={20} />
+          <AlertCircle size={20} className="shrink-0" />
           {error}
         </div>
       )}
@@ -298,7 +299,6 @@ function SavedAppliances({ darkMode }) {
                 >
 
                   {isEditing ? (
-                    /* Edit Form */
                     <div className="space-y-4">
 
                       <h3 className="font-bold text-lg">
@@ -388,7 +388,6 @@ function SavedAppliances({ darkMode }) {
                       </div>
                     </div>
                   ) : (
-                    /* Normal Appliance Card */
                     <>
                       <div className="mb-4 flex items-start justify-between">
                         <div>
@@ -446,7 +445,6 @@ function SavedAppliances({ darkMode }) {
                         Appliance ID: #{appliance.id}
                       </p>
 
-                      {/* Edit and Delete Buttons */}
                       <div className="mt-4 flex gap-2">
 
                         <button
