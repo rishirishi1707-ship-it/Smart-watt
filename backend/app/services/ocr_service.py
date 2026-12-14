@@ -1,5 +1,5 @@
+
 import re
-import easyocr
 
 _reader = None
 
@@ -8,7 +8,13 @@ def get_ocr_reader():
     global _reader
 
     if _reader is None:
-        _reader = easyocr.Reader(["en"], gpu=False)
+        # Import EasyOCR only when OCR is requested
+        import easyocr
+
+        _reader = easyocr.Reader(
+            ["en"],
+            gpu=False
+        )
 
     return _reader
 
@@ -28,10 +34,17 @@ def extract_wattage_candidates(ocr_results):
         confidence = float(result[2])
 
         for match in pattern.finditer(text):
-            number = float(match.group(1).replace(",", "."))
+            number = float(
+                match.group(1).replace(",", ".")
+            )
+
             unit = match.group(2).lower()
 
-            wattage = number * 1000 if unit == "kw" else number
+            wattage = (
+                number * 1000
+                if unit == "kw"
+                else number
+            )
 
             if not 1 <= wattage <= 20000:
                 continue
@@ -63,7 +76,9 @@ def scan_appliance_label(image_array):
         for result in ocr_results
     ]
 
-    candidates = extract_wattage_candidates(ocr_results)
+    candidates = extract_wattage_candidates(
+        ocr_results
+    )
 
     return {
         "extracted_text": extracted_lines,

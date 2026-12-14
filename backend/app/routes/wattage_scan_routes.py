@@ -1,3 +1,4 @@
+
 from flask import Blueprint, request, jsonify, current_app
 
 from app.utils.image_validation import load_validated_image
@@ -11,10 +12,7 @@ wattage_scan_bp = Blueprint(
 
 
 @wattage_scan_bp.post("/api/appliances/scan-wattage")
-@wattage_scan_bp.post("/api/appliances/scan-wattage")
 def scan_wattage():
-
-   
 
     if "image" not in request.files:
         return jsonify({
@@ -31,7 +29,6 @@ def scan_wattage():
         }), 400
 
     try:
-
         image_array = load_validated_image(uploaded_file)
 
         result = scan_appliance_label(image_array)
@@ -53,19 +50,19 @@ def scan_wattage():
         }), 200
 
     except ValueError as error:
-
         return jsonify({
             "status": "error",
             "message": str(error)
         }), 400
 
     except Exception:
-
         current_app.logger.exception(
             "Appliance wattage OCR failed"
         )
 
         return jsonify({
             "status": "error",
-            "message": "Unable to scan this image. Please try again."
+            "message": (
+                "Unable to scan this image. Please try again."
+            )
         }), 500
