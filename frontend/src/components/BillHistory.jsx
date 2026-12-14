@@ -30,6 +30,11 @@ function BillHistory({ darkMode = true }) {
   const [message, setMessage] = useState('')
   const [selectedBillDetails, setSelectedBillDetails] = useState(null)
 
+  // Automatically detected meter readings
+  const [meterReadings, setMeterReadings] = useState([])
+  const [previewLoading, setPreviewLoading] = useState(false)
+  const [previewError, setPreviewError] = useState('')
+
   const months = [
     'January', 'February', 'March', 'April',
     'May', 'June', 'July', 'August',
@@ -76,10 +81,7 @@ function BillHistory({ darkMode = true }) {
       return
     }
 
-    const response = await fetch(
-      `/api/bills/?meter_id=${meterId}`
-    )
-
+    const response = await fetch(`/api/bills/?meter_id=${meterId}`)
     const data = await response.json()
 
     if (!response.ok) {
@@ -87,6 +89,43 @@ function BillHistory({ darkMode = true }) {
     }
 
     setBills(data.bills || [])
+  }
+
+  // Load meter readings for the selected billing month
+  const fetchMeterReadings = async (meterId) => {
+    if (!meterId) {
+      setMeterReadings([])
+      return
+    }
+
+    try {
+      setPreviewLoading(true)
+      setPreviewError('')
+
+      const response = await fetch(
+        `/api/meters/${meterId}/readings`
+      )
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(
+          data.message || 'Unable to load meter readings'
+        )
+      }
+
+      const readings = (data.readings || []).sort(
+        (a, b) =>
+          a.reading_date.localeCompare(b.reading_date)
+      )
+
+      setMeterReadings(readings)
+    } catch (err) {
+      setMeterReadings([])
+      setPreviewError(err.message)
+    } finally {
+      setPreviewLoading(false)
+    }
   }
 
   useEffect(() => {
@@ -112,11 +151,109 @@ function BillHistory({ darkMode = true }) {
     loadData()
   }, [])
 
+  // Refresh readings whenever the meter or billing period changes
+  useEffect(() => {
+    if (selectedMeter) {
+      fetchMeterReadings(selectedMeter)
+    } else {
+      setMeterReadings([])
+    }
+  }, [selectedMeter])
+
+  // Determine opening and closing readings automatically
+  const getReadingPreview = () => {
+    if (!meterReadings.length) {
+      return {
+        opening: null,
+        closing: null,
+        units: null,
+      }
+    }
+
+    const billingYear = Number(year)
+    const billingMonth = Number(month)
+
+    if (
+      !Number.isInteger(billingYear) ||
+      billingYear < 2000 ||
+      billingYear > 9998 ||
+      !Number.isInteger(billingMonth) ||
+      billingMonth < 1 ||
+      billingMonth > 12
+    ) {
+      return {
+        opening: null,
+        closing: null,
+        units: null,
+      }
+    }
+
+    const monthStart =
+      `${billingYear}-${String(billingMonth).padStart(2, '0')}-01`
+
+    const nextMonthDate = new Date(
+      billingYear,
+      billingMonth,
+      1
+    )
+
+    const nextMonthStart = [
+      nextMonthDate.getFullYear(),
+      String(nextMonthDate.getMonth() + 1).padStart(2, '0'),
+      '01',
+    ].join('-')
+
+    const openingCandidates = meterReadings.filter(
+      (reading) => reading.reading_date <= monthStart
+    )
+
+    const closingCandidates = meterReadings.filter(
+      (reading) => reading.reading_date < nextMonthStart
+    )
+
+    const opening = openingCandidates.length
+      ? openingCandidates[openingCandidates.length - 1]
+      : null
+
+    const closing = closingCandidates.length
+      ? closingCandidates[closingCandidates.length - 1]
+      : null
+
+    if (!opening || !closing || opening.id === closing.id) {
+      return {
+        opening,
+        closing,
+        units: null,
+      }
+    }
+
+    const units =
+      Number(closing.reading_value) -
+      Number(opening.reading_value)
+
+    if (!Number.isFinite(units) || units < 0) {
+      return {
+        opening,
+        closing,
+        units: null,
+      }
+    }
+
+    return {
+      opening,
+      closing,
+      units,
+    }
+  }
+
+  const readingPreview = getReadingPreview()
+
   const handleMeterChange = async (meterId) => {
     setSelectedMeter(meterId)
     setError('')
     setMessage('')
     setSelectedBillDetails(null)
+    setMeterReadings([])
 
     try {
       setLoading(true)
@@ -141,6 +278,27 @@ function BillHistory({ darkMode = true }) {
       Number(year) > 9998
     ) {
       setError('Please enter a valid billing year.')
+      return
+    }
+
+    if (previewLoading) {
+      setError('Please wait while meter readings are loading.')
+      return
+    }
+
+    if (previewError) {
+      setError('Unable to verify meter readings. Please refresh and try again.')
+      return
+    }
+
+    if (
+      !readingPreview.opening ||
+      !readingPreview.closing ||
+      readingPreview.units === null
+    ) {
+      setError(
+        'Two valid meter readings are required for this billing month. Please add the missing reading in Meter Reading.'
+      )
       return
     }
 
@@ -179,7 +337,7 @@ function BillHistory({ darkMode = true }) {
     }
   }
 
-  // NEW: Read saved bill details without recalculating
+  // Read saved bill details without recalculating
   const viewBillDetails = async (bill) => {
     try {
       setViewingBillId(bill.id)
@@ -321,9 +479,13 @@ function BillHistory({ darkMode = true }) {
 
       {/* Calculate Monthly Bill */}
       <div className={card}>
-        <h3 className="mb-4 text-lg font-semibold">
+        <h3 className="mb-2 text-lg font-semibold">
           Calculate Monthly Bill
         </h3>
+
+        <p className={`mb-4 ${muted}`}>
+          Meter readings are automatically selected from your Meter Reading History.
+        </p>
 
         <div className="grid gap-4 md:grid-cols-3">
 
@@ -357,7 +519,12 @@ function BillHistory({ darkMode = true }) {
 
             <select
               value={month}
-              onChange={(e) => setMonth(Number(e.target.value))}
+              onChange={(e) => {
+                setMonth(Number(e.target.value))
+                setError('')
+                setMessage('')
+                setSelectedBillDetails(null)
+              }}
               className={fieldClass}
             >
               {months.map((name, index) => (
@@ -382,16 +549,135 @@ function BillHistory({ darkMode = true }) {
               min="2000"
               max="9998"
               value={year}
-              onChange={(e) => setYear(e.target.value)}
+              onChange={(e) => {
+                setYear(e.target.value)
+                setError('')
+                setMessage('')
+                setSelectedBillDetails(null)
+              }}
               className={fieldClass}
             />
           </div>
 
         </div>
 
+        {/* Automatic Reading Preview */}
+        <div className="mt-5">
+
+          <h4 className="mb-3 flex items-center gap-2 font-semibold">
+            <Gauge size={18} className="text-blue-500" />
+            Automatic Meter Reading Preview
+          </h4>
+
+          {previewLoading ? (
+            <div className={`rounded-xl border p-4 ${
+              darkMode
+                ? 'border-slate-700 bg-slate-900'
+                : 'border-gray-200 bg-gray-50'
+            }`}>
+              <div className="flex items-center gap-2">
+                <RefreshCw size={18} className="animate-spin" />
+                Loading meter readings...
+              </div>
+            </div>
+          ) : previewError ? (
+            <div className="rounded-xl bg-red-100 p-4 text-sm text-red-700 dark:bg-red-900/30 dark:text-red-300">
+              {previewError}
+            </div>
+          ) : (
+            <>
+              <div className="grid gap-3 sm:grid-cols-2">
+
+                <div className={`rounded-xl border p-4 ${
+                  darkMode
+                    ? 'border-slate-700 bg-slate-900'
+                    : 'border-gray-200 bg-gray-50'
+                }`}>
+                  <p className={muted}>Opening Reading</p>
+
+                  <p className="mt-2 text-2xl font-bold">
+                    {readingPreview.opening
+                      ? `${Number(readingPreview.opening.reading_value).toLocaleString('en-IN')} kWh`
+                      : 'Not available'}
+                  </p>
+
+                  <p className={`mt-1 ${muted}`}>
+                    {readingPreview.opening
+                      ? formatDate(readingPreview.opening.reading_date)
+                      : 'Add an opening reading'}
+                  </p>
+                </div>
+
+                <div className={`rounded-xl border p-4 ${
+                  darkMode
+                    ? 'border-slate-700 bg-slate-900'
+                    : 'border-gray-200 bg-gray-50'
+                }`}>
+                  <p className={muted}>Closing Reading</p>
+
+                  <p className="mt-2 text-2xl font-bold">
+                    {readingPreview.closing
+                      ? `${Number(readingPreview.closing.reading_value).toLocaleString('en-IN')} kWh`
+                      : 'Not available'}
+                  </p>
+
+                  <p className={`mt-1 ${muted}`}>
+                    {readingPreview.closing
+                      ? formatDate(readingPreview.closing.reading_date)
+                      : 'Add a closing reading'}
+                  </p>
+                </div>
+
+              </div>
+
+              <div className={`mt-3 rounded-xl p-4 ${
+                darkMode
+                  ? 'bg-emerald-900/20'
+                  : 'bg-emerald-50'
+              }`}>
+                <div className="flex items-center justify-between gap-3">
+                  <span className={muted}>
+                    Estimated Monthly Consumption
+                  </span>
+
+                  <span className="text-xl font-bold text-emerald-500">
+                    {readingPreview.units !== null
+                      ? `${readingPreview.units.toFixed(2)} kWh`
+                      : '—'}
+                  </span>
+                </div>
+              </div>
+
+              {!readingPreview.opening || !readingPreview.closing ||
+                readingPreview.units === null ? (
+                <div className="mt-3 flex gap-2 rounded-xl bg-amber-100 p-3 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
+                  <AlertCircle size={18} className="shrink-0" />
+                  <span>
+                    Two valid readings are not available for this billing period.
+                    Please add the missing reading in Meter Reading.
+                  </span>
+                </div>
+              ) : (
+                <div className="mt-3 flex items-center gap-2 text-sm text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle size={18} />
+                  Meter readings detected successfully.
+                </div>
+              )}
+            </>
+          )}
+
+        </div>
+
         <button
           onClick={calculateBill}
-          disabled={calculating || !selectedMeter}
+          disabled={
+            calculating ||
+            previewLoading ||
+            !selectedMeter ||
+            !readingPreview.opening ||
+            !readingPreview.closing ||
+            readingPreview.units === null
+          }
           className="mt-5 flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-3 font-medium text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
         >
           <RefreshCw
@@ -609,7 +895,6 @@ function BillHistory({ darkMode = true }) {
                 </span>
               </div>
 
-              {/* Saved Reading Validation */}
               {selectedBillDetails.readings_match_saved_bill === false && (
                 <div className="mt-3 flex gap-2 rounded-xl bg-amber-100 p-3 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
                   <AlertCircle size={18} className="shrink-0" />
