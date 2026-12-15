@@ -60,17 +60,18 @@ def create_user():
 
 
 # 2. Add a meter for a user
+# Meter number is optional.
 @meter_bp.route("/api/meters", methods=["POST"])
 def create_meter():
     data = request.get_json(silent=True) or {}
 
     user_id = data.get("user_id")
-    meter_number = data.get("meter_number", "").strip()
-    meter_name = data.get("meter_name", "").strip()
+    meter_number = (data.get("meter_number") or "").strip() or None
+    meter_name = (data.get("meter_name") or "").strip()
 
-    if not user_id or not meter_number or not meter_name:
+    if not user_id or not meter_name:
         return jsonify({
-            "error": "user_id, meter_number and meter_name are required"
+            "error": "user_id and meter_name are required"
         }), 400
 
     user = db.session.get(User, user_id)
@@ -80,10 +81,16 @@ def create_meter():
             "error": "User not found"
         }), 404
 
-    if Meter.query.filter_by(meter_number=meter_number).first():
-        return jsonify({
-            "error": "Meter number already exists"
-        }), 409
+    # Check duplicate meter numbers only when provided.
+    if meter_number:
+        existing_meter = Meter.query.filter_by(
+            meter_number=meter_number
+        ).first()
+
+        if existing_meter:
+            return jsonify({
+                "error": "Meter number already exists"
+            }), 409
 
     meter = Meter(
         user_id=user_id,
@@ -97,7 +104,9 @@ def create_meter():
 
         return jsonify({
             "message": "Meter created successfully",
-            "meter_id": meter.id
+            "meter_id": meter.id,
+            "meter_name": meter.meter_name,
+            "meter_number": meter.meter_number
         }), 201
 
     except Exception:

@@ -16,6 +16,7 @@ import { apiUrl } from '../api'
 function getTodayDate() {
   const today = new Date()
   const offset = today.getTimezoneOffset()
+
   return new Date(today.getTime() - offset * 60000)
     .toISOString()
     .split('T')[0]
@@ -24,12 +25,18 @@ function getTodayDate() {
 export default function MeterReading({ darkMode = true }) {
   const [meters, setMeters] = useState([])
   const [selectedMeter, setSelectedMeter] = useState('')
+
+  const [meterName, setMeterName] = useState('')
+  const [meterNumber, setMeterNumber] = useState('')
+
   const [readingValue, setReadingValue] = useState('')
   const [readingDate, setReadingDate] = useState(getTodayDate())
   const [readings, setReadings] = useState([])
 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [addingMeter, setAddingMeter] = useState(false)
+
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
 
@@ -45,33 +52,42 @@ export default function MeterReading({ darkMode = true }) {
 
   const muted = isDark ? 'text-gray-400' : 'text-gray-500'
 
-  const fetchMeters = async () => {
-    try {
-      setLoading(true)
+  // Fetch all meters belonging to the current user.
+  const fetchMeters = async (preferredMeterId = null) => {
+    const response = await fetch(
+      apiUrl('/api/meters?user_id=1')
+    )
 
-      const response = await fetch(
-        apiUrl('/api/meters?user_id=1')
-      )
-      const data = await response.json()
+    const data = await response.json()
 
-      if (!response.ok) {
-        throw new Error(data.error || 'Unable to load meters')
-      }
-
-      setMeters(data.meters || [])
-
-      if (data.meters?.length > 0) {
-        setSelectedMeter((current) =>
-          current || String(data.meters[0].id)
-        )
-      }
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setLoading(false)
+    if (!response.ok) {
+      throw new Error(data.error || 'Unable to load meters')
     }
+
+    const meterList = data.meters || []
+
+    setMeters(meterList)
+
+    if (preferredMeterId) {
+      setSelectedMeter(String(preferredMeterId))
+    } else {
+      setSelectedMeter((current) => {
+        const existingMeter = meterList.find(
+          (meter) => String(meter.id) === current
+        )
+
+        return existingMeter
+          ? current
+          : meterList.length > 0
+            ? String(meterList[0].id)
+            : ''
+      })
+    }
+
+    return meterList
   }
 
+  // Fetch readings for the selected meter.
   const fetchReadings = async (meterId) => {
     if (!meterId) {
       setReadings([])
@@ -86,7 +102,9 @@ export default function MeterReading({ darkMode = true }) {
       const data = await response.json()
 
       if (!response.ok) {
-        throw new Error(data.error || 'Unable to load reading history')
+        throw new Error(
+          data.error || 'Unable to load reading history'
+        )
       }
 
       const sortedReadings = [...(data.readings || [])].sort(
@@ -99,10 +117,22 @@ export default function MeterReading({ darkMode = true }) {
     }
   }
 
+  // Load meters when the component opens.
   useEffect(() => {
-    fetchMeters()
+    const loadMeters = async () => {
+      try {
+        await fetchMeters()
+      } catch (err) {
+        setError(err.message)
+      } finally {
+        setLoading(false)
+      }
+    }
+
+    loadMeters()
   }, [])
 
+  // Load history whenever the selected meter changes.
   useEffect(() => {
     if (selectedMeter) {
       fetchReadings(selectedMeter)
@@ -110,6 +140,62 @@ export default function MeterReading({ darkMode = true }) {
       setReadings([])
     }
   }, [selectedMeter])
+
+  // Add a new electricity meter.
+  const handleAddMeter = async (e) => {
+    e.preventDefault()
+
+    setError('')
+    setSuccess('')
+
+    const name = meterName.trim()
+    const number = meterNumber.trim()
+
+    if (!name || !number) {
+      setError('Please enter both meter name and meter number.')
+      return
+    }
+
+    try {
+      setAddingMeter(true)
+
+      const response = await fetch(
+        apiUrl('/api/meters'),
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            user_id: 1,
+            meter_name: name,
+            meter_number: number,
+          }),
+        }
+      )
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(
+          data.error || data.message || 'Unable to add meter'
+        )
+      }
+
+      await fetchMeters(data.meter_id)
+
+      setMeterName('')
+      setMeterNumber('')
+
+      setSuccess(
+        'Meter added successfully! You can now record its readings.'
+      )
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setAddingMeter(false)
+    }
+  }
 
   const latestReading = readings.length
     ? readings[readings.length - 1]
@@ -128,6 +214,7 @@ export default function MeterReading({ darkMode = true }) {
     (item) => item.reading_date === readingDate
   )
 
+  // Save a new meter reading.
   const handleSubmit = async (e) => {
     e.preventDefault()
 
@@ -200,7 +287,9 @@ export default function MeterReading({ darkMode = true }) {
       const data = await response.json()
 
       if (!response.ok) {
-        throw new Error(data.error || 'Unable to save meter reading')
+        throw new Error(
+          data.error || 'Unable to save meter reading'
+        )
       }
 
       setSuccess(
@@ -210,6 +299,7 @@ export default function MeterReading({ darkMode = true }) {
       )
 
       setReadingValue('')
+
       await fetchReadings(selectedMeter)
     } catch (err) {
       setError(err.message)
@@ -223,6 +313,10 @@ export default function MeterReading({ darkMode = true }) {
     0
   )
 
+  const selectedMeterDetails = meters.find(
+    (meter) => String(meter.id) === selectedMeter
+  )
+
   if (loading) {
     return (
       <div className={`p-8 rounded-2xl border ${card}`}>
@@ -234,78 +328,165 @@ export default function MeterReading({ darkMode = true }) {
   return (
     <div className="space-y-6">
 
+      {/* Page Heading */}
       <div>
         <h2 className="text-2xl font-bold">
           Electricity Meter Readings
         </h2>
+
         <p className={`mt-1 ${muted}`}>
-          Record your actual electricity meter readings and track consumption.
+          Manage your electricity meters and track actual consumption.
         </p>
       </div>
 
+      {/* Error Message */}
       {error && (
         <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/30 text-red-500 flex gap-2">
           <AlertCircle size={20} className="shrink-0" />
-          {error}
+          <span>{error}</span>
         </div>
       )}
 
+      {/* Success Message */}
       {success && (
         <div className="p-4 rounded-xl bg-green-500/10 border border-green-500/30 text-green-500 flex gap-2">
           <CheckCircle size={20} className="shrink-0" />
-          {success}
+          <span>{success}</span>
         </div>
       )}
 
+      {/* Add Meter Section */}
+      <div className={`p-6 rounded-2xl border ${card}`}>
+        <div className="flex items-center gap-2 mb-5">
+          <Plus className="text-blue-500" />
+
+          <div>
+            <h3 className="text-lg font-semibold">
+              Add Electricity Meter
+            </h3>
+
+            <p className={`text-sm mt-1 ${muted}`}>
+              Register a new meter to start tracking its consumption.
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={handleAddMeter} className="space-y-4">
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+
+            <div>
+              <label className="block text-sm mb-2">
+                Meter Name
+              </label>
+
+              <input
+                type="text"
+                value={meterName}
+                onChange={(e) => setMeterName(e.target.value)}
+                placeholder="Example: Home Meter"
+                maxLength={100}
+                className={`w-full p-3 rounded-xl border outline-none ${input}`}
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm mb-2">
+                Meter Number
+              </label>
+
+              <input
+                type="text"
+                value={meterNumber}
+                onChange={(e) => setMeterNumber(e.target.value)}
+                placeholder="Enter your actual meter number"
+                maxLength={100}
+                className={`w-full p-3 rounded-xl border outline-none ${input}`}
+                required
+              />
+            </div>
+
+          </div>
+
+          <button
+            type="submit"
+            disabled={addingMeter}
+            className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold disabled:opacity-50"
+          >
+            <Plus size={18} />
+            {addingMeter ? 'Adding Meter...' : 'Add Meter'}
+          </button>
+
+        </form>
+      </div>
+
+      {/* No Meter Message */}
       {meters.length === 0 ? (
         <div className={`p-6 rounded-2xl border ${card}`}>
           <Gauge size={32} className="mb-3 text-blue-500" />
-          <h3 className="text-lg font-semibold">No meters found</h3>
+
+          <h3 className="text-lg font-semibold">
+            No meters registered yet
+          </h3>
+
           <p className={`mt-2 ${muted}`}>
-            Add a meter before recording electricity readings.
+            Add your first electricity meter using the form above.
+            You can record readings after adding it.
           </p>
         </div>
       ) : (
         <>
+
+          {/* Meter Selection */}
+          <div className={`p-5 rounded-2xl border ${card}`}>
+            <label className="block text-sm font-medium mb-2">
+              Select Electricity Meter
+            </label>
+
+            <select
+              value={selectedMeter}
+              onChange={(e) => {
+                setSelectedMeter(e.target.value)
+                setError('')
+                setSuccess('')
+                setReadingValue('')
+              }}
+              className={`w-full p-3 rounded-xl border outline-none ${input}`}
+            >
+              {meters.map((meter) => (
+                <option
+                  key={meter.id}
+                  value={meter.id}
+                  className={
+                    isDark
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-white text-slate-900'
+                  }
+                >
+                  {meter.meter_name} ({meter.meter_number})
+                </option>
+              ))}
+            </select>
+
+            {selectedMeterDetails && (
+              <p className={`text-xs mt-2 ${muted}`}>
+                Tracking: {selectedMeterDetails.meter_name}
+              </p>
+            )}
+          </div>
+
+          {/* Add Meter Reading */}
           <div className={`p-6 rounded-2xl border ${card}`}>
             <div className="flex items-center gap-2 mb-5">
               <Plus className="text-blue-500" />
+
               <h3 className="text-lg font-semibold">
                 Add Meter Reading
               </h3>
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4">
-
-              <div>
-                <label className="block text-sm mb-2">
-                  Select Meter
-                </label>
-
-                <select
-                  value={selectedMeter}
-                  onChange={(e) => {
-                    setSelectedMeter(e.target.value)
-                    setError('')
-                    setSuccess('')
-                  }}
-                  className={`w-full p-3 rounded-xl border outline-none ${input}`}
-                >
-                  {meters.map((meter) => (
-                    <option
-                      key={meter.id}
-                      value={meter.id}
-                      className={
-                        isDark
-                          ? 'bg-slate-900 text-white'
-                          : 'bg-white text-slate-900'
-                      }
-                    >
-                      {meter.meter_name} ({meter.meter_number})
-                    </option>
-                  ))}
-                </select>
-              </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
 
@@ -348,22 +529,38 @@ export default function MeterReading({ darkMode = true }) {
               </div>
 
               {previousReading || nextReading ? (
-                <div className={`p-4 rounded-xl ${isDark ? 'bg-blue-500/10' : 'bg-blue-50'}`}>
+                <div
+                  className={`p-4 rounded-xl ${
+                    isDark ? 'bg-blue-500/10' : 'bg-blue-50'
+                  }`}
+                >
                   <p className={`text-sm ${muted}`}>
                     Chronological validation
                   </p>
 
                   {previousReading && (
                     <p className="text-sm mt-2">
-                      Previous: <strong>{Number(previousReading.reading_value).toFixed(3)} kWh</strong>
-                      <span className={muted}> ({previousReading.reading_date})</span>
+                      Previous:{' '}
+                      <strong>
+                        {Number(previousReading.reading_value).toFixed(3)} kWh
+                      </strong>
+
+                      <span className={muted}>
+                        {' '}({previousReading.reading_date})
+                      </span>
                     </p>
                   )}
 
                   {nextReading && (
                     <p className="text-sm mt-1">
-                      Next: <strong>{Number(nextReading.reading_value).toFixed(3)} kWh</strong>
-                      <span className={muted}> ({nextReading.reading_date})</span>
+                      Next:{' '}
+                      <strong>
+                        {Number(nextReading.reading_value).toFixed(3)} kWh
+                      </strong>
+
+                      <span className={muted}>
+                        {' '}({nextReading.reading_date})
+                      </span>
                     </p>
                   )}
 
@@ -371,38 +568,49 @@ export default function MeterReading({ darkMode = true }) {
                     The new reading must fit between these values.
                   </p>
                 </div>
-              ) : latestReading && (
-                <div className={`p-4 rounded-xl ${isDark ? 'bg-blue-500/10' : 'bg-blue-50'}`}>
+              ) : latestReading ? (
+                <div
+                  className={`p-4 rounded-xl ${
+                    isDark ? 'bg-blue-500/10' : 'bg-blue-50'
+                  }`}
+                >
                   <p className={`text-sm ${muted}`}>
                     Latest saved reading
                   </p>
+
                   <p className="text-xl font-bold">
                     {Number(latestReading.reading_value).toFixed(3)} kWh
                   </p>
+
                   <p className={`text-xs mt-1 ${muted}`}>
                     Recorded on {latestReading.reading_date}
                   </p>
                 </div>
-              )}
+              ) : null}
 
               <button
                 type="submit"
-                disabled={saving}
+                disabled={saving || !selectedMeter}
                 className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold disabled:opacity-50"
               >
                 <Zap size={18} />
+
                 {saving ? 'Saving...' : 'Save Meter Reading'}
               </button>
 
             </form>
           </div>
 
+          {/* Summary Cards */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
 
             <div className={`p-5 rounded-2xl border ${card}`}>
               <div className="flex items-center gap-2 mb-2">
                 <Gauge className="text-blue-500" />
-                <span className={muted}>Latest Reading</span>
+
+                <span className={muted}>
+                  Latest Reading
+                </span>
               </div>
 
               <p className="text-2xl font-bold">
@@ -415,7 +623,10 @@ export default function MeterReading({ darkMode = true }) {
             <div className={`p-5 rounded-2xl border ${card}`}>
               <div className="flex items-center gap-2 mb-2">
                 <Zap className="text-yellow-500" />
-                <span className={muted}>Recorded Consumption</span>
+
+                <span className={muted}>
+                  Recorded Consumption
+                </span>
               </div>
 
               <p className="text-2xl font-bold">
@@ -425,10 +636,12 @@ export default function MeterReading({ darkMode = true }) {
 
           </div>
 
+          {/* Reading History */}
           <div className={`p-6 rounded-2xl border ${card}`}>
             <div className="flex justify-between items-center mb-5">
               <div className="flex items-center gap-2">
                 <History className="text-blue-500" />
+
                 <h3 className="text-lg font-semibold">
                   Meter Reading History
                 </h3>
@@ -437,7 +650,11 @@ export default function MeterReading({ darkMode = true }) {
               <button
                 type="button"
                 onClick={() => fetchReadings(selectedMeter)}
-                className={`p-2 rounded-lg ${isDark ? 'hover:bg-gray-800' : 'hover:bg-gray-100'}`}
+                className={`p-2 rounded-lg ${
+                  isDark
+                    ? 'hover:bg-gray-800'
+                    : 'hover:bg-gray-100'
+                }`}
                 title="Refresh history"
               >
                 <RefreshCw size={18} />
@@ -451,11 +668,20 @@ export default function MeterReading({ darkMode = true }) {
             ) : (
               <div className="w-full overflow-x-auto overscroll-x-contain">
                 <table className="w-full min-w-[560px] text-sm text-left">
+
                   <thead className={muted}>
                     <tr className="border-b border-gray-500/20">
-                      <th className="py-3 pr-4 whitespace-nowrap">Date</th>
-                      <th className="py-3 pr-4 whitespace-nowrap">Meter Reading</th>
-                      <th className="py-3 whitespace-nowrap">Consumption</th>
+                      <th className="py-3 pr-4 whitespace-nowrap">
+                        Date
+                      </th>
+
+                      <th className="py-3 pr-4 whitespace-nowrap">
+                        Meter Reading
+                      </th>
+
+                      <th className="py-3 whitespace-nowrap">
+                        Consumption
+                      </th>
                     </tr>
                   </thead>
 
@@ -467,7 +693,11 @@ export default function MeterReading({ darkMode = true }) {
                       >
                         <td className="py-4 pr-4 whitespace-nowrap">
                           <span className="flex items-center gap-2 whitespace-nowrap">
-                            <CalendarDays size={15} className="shrink-0" />
+                            <CalendarDays
+                              size={15}
+                              className="shrink-0"
+                            />
+
                             {reading.reading_date}
                           </span>
                         </td>
@@ -484,10 +714,12 @@ export default function MeterReading({ darkMode = true }) {
                       </tr>
                     ))}
                   </tbody>
+
                 </table>
               </div>
             )}
           </div>
+
         </>
       )}
 
