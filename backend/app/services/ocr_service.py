@@ -1,22 +1,8 @@
 
 import re
 
-_reader = None
-
-
-def get_ocr_reader():
-    global _reader
-
-    if _reader is None:
-        # Import EasyOCR only when OCR is requested
-        import easyocr
-
-        _reader = easyocr.Reader(
-            ["en"],
-            gpu=False
-        )
-
-    return _reader
+import pytesseract
+from PIL import Image
 
 
 def extract_wattage_candidates(ocr_results):
@@ -60,21 +46,72 @@ def extract_wattage_candidates(ocr_results):
 
 
 def scan_appliance_label(image_array):
-    reader = get_ocr_reader()
+    image = Image.fromarray(image_array)
 
-    ocr_results = reader.readtext(
-        image_array,
-        detail=1,
-        paragraph=False
+    ocr_data = pytesseract.image_to_data(
+        image,
+        output_type=pytesseract.Output.DICT,
+        config="--oem 1 --psm 6"
     )
 
-    extracted_lines = [
-        {
-            "text": result[1],
-            "confidence": round(float(result[2]), 3)
-        }
-        for result in ocr_results
-    ]
+    grouped_words = {}
+
+    for index, word in enumerate(ocr_data["text"]):
+        word = word.strip()
+
+        if not word:
+            continue
+
+        try:
+            confidence = float(ocr_data["conf"][index])
+        except (ValueError, TypeError):
+            continue
+
+        if confidence < 0:
+            continue
+
+        line_key = (
+            ocr_data["block_num"][index],
+            ocr_data["par_num"][index],
+            ocr_data["line_num"][index]
+        )
+
+        if line_key not in grouped_words:
+            grouped_words[line_key] = {
+                "words": [],
+                "confidences": []
+            }
+
+        grouped_words[line_key]["words"].append(word)
+        grouped_words[line_key]["confidences"].append(
+            confidence / 100
+        )
+
+    extracted_lines = []
+    ocr_results = []
+
+    for line in grouped_words.values():
+        line_text = " ".join(line["words"])
+
+        average_confidence = (
+            sum(line["confidences"])
+            / len(line["confidences"])
+        )
+
+        average_confidence = round(
+            average_confidence, 3
+        )
+
+        extracted_lines.append({
+            "text": line_text,
+            "confidence": average_confidence
+        })
+
+        ocr_results.append((
+            None,
+            line_text,
+            average_confidence
+        ))
 
     candidates = extract_wattage_candidates(
         ocr_results

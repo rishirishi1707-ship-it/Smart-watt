@@ -16,7 +16,7 @@ SQLAlchemy==2.1.10
 typing_extensions==4.16.0
 tzdata==2026.6
 Werkzeug==3.1.9
-easyocr==1.7.2
+pytesseract==0.3.13
 numpy==2.4.6
 Pillow==13.0.0
 gunicorn==23.0.0
