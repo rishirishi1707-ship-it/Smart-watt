@@ -67,7 +67,6 @@ def extract_wattage_candidates(ocr_results):
         if not text:
             continue
 
-        # Avoid interpreting unrelated measurements as wattage.
         if EXCLUDED_LABEL_PATTERN.search(text):
             if not POWER_LABEL_PATTERN.search(text):
                 continue
@@ -98,7 +97,6 @@ def extract_wattage_candidates(ocr_results):
             if not 1 <= wattage <= 20000:
                 continue
 
-            # Label-based candidates receive priority.
             label_found = bool(
                 POWER_LABEL_PATTERN.search(text)
             )
@@ -138,7 +136,8 @@ def prepare_ocr_image(image):
     image = ImageOps.exif_transpose(image)
     image = image.convert("RGB")
 
-    max_dimension = 1600
+    # Reduced from 1600 to improve server performance.
+    max_dimension = 1200
 
     if max(image.size) > max_dimension:
         image.thumbnail(
@@ -168,7 +167,7 @@ def prepare_ocr_image(image):
 # OCR processing
 # --------------------------------------------------
 
-def read_ocr_data(image, page_mode, timeout=10):
+def read_ocr_data(image, page_mode, timeout=8):
 
     config = (
         f"--oem 1 --psm {page_mode} "
@@ -286,7 +285,8 @@ def scan_appliance_label(image_array):
     # First attempt: standard appliance label recognition.
     ocr_data = read_ocr_data(
         prepared_image,
-        6
+        6,
+        timeout=8
     )
 
     (
@@ -308,7 +308,8 @@ def scan_appliance_label(image_array):
 
         fallback_data = read_ocr_data(
             enhanced_image,
-            11
+            11,
+            timeout=5
         )
 
         (
