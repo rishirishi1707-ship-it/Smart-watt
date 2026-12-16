@@ -6,7 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import pytesseract
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageEnhance
 
 
 # --------------------------------------------------
@@ -33,49 +33,98 @@ if _tesseract_cmd:
 # Wattage extraction
 # --------------------------------------------------
 
+WATTAGE_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9])"
+    r"(\d{1,5}(?:[.,]\d{1,2})?)"
+    r"\s*(k\s*w|watts?|w)"
+    r"(?![A-Za-z])",
+    re.IGNORECASE
+)
+
+POWER_LABEL_PATTERN = re.compile(
+    r"\b(rated\s*power|power\s*rating|"
+    r"power|wattage|rated\s*wattage)\b",
+    re.IGNORECASE
+)
+
+EXCLUDED_LABEL_PATTERN = re.compile(
+    r"\b(voltage|speed|rpm|frequency|"
+    r"sweep|diameter|current|amp|"
+    r"model|serial|year)\b",
+    re.IGNORECASE
+)
+
+
 def extract_wattage_candidates(ocr_results):
 
     candidates = []
 
-    pattern = re.compile(
-        r"(?<![A-Za-z0-9])"
-        r"(\d{1,5}(?:[.,]\d{1,2})?)"
-        r"\s*(watts?|kW|W)"
-        r"(?![A-Za-z])",
-        re.IGNORECASE
-    )
-
     for result in ocr_results:
 
-        text = result[1]
+        text = str(result[1]).strip()
         confidence = float(result[2])
 
-        for match in pattern.finditer(text):
+        if not text:
+            continue
 
-            number = float(
-                match.group(1).replace(",", ".")
+        # Avoid interpreting unrelated measurements as wattage.
+        if EXCLUDED_LABEL_PATTERN.search(text):
+            if not POWER_LABEL_PATTERN.search(text):
+                continue
+
+        matches = list(WATTAGE_PATTERN.finditer(text))
+
+        for match in matches:
+
+            try:
+                number = float(
+                    match.group(1).replace(",", ".")
+                )
+            except ValueError:
+                continue
+
+            unit = re.sub(
+                r"\s+",
+                "",
+                match.group(2).lower()
             )
-
-            unit = match.group(2).lower()
 
             wattage = (
                 number * 1000
-                if unit == "kw"
+                if unit.startswith("k")
                 else number
             )
 
             if not 1 <= wattage <= 20000:
                 continue
 
+            # Label-based candidates receive priority.
+            label_found = bool(
+                POWER_LABEL_PATTERN.search(text)
+            )
+
             candidate = {
                 "wattage": round(wattage, 2),
                 "unit": "W",
                 "source_text": match.group(0),
-                "ocr_confidence": round(confidence, 3)
+                "ocr_confidence": round(confidence, 3),
+                "label_match": label_found
             }
 
-            if candidate not in candidates:
+            if not any(
+                existing["wattage"] == candidate["wattage"]
+                and existing["source_text"] == candidate["source_text"]
+                for existing in candidates
+            ):
                 candidates.append(candidate)
+
+    candidates.sort(
+        key=lambda item: (
+            item["label_match"],
+            item["ocr_confidence"]
+        ),
+        reverse=True
+    )
 
     return candidates
 
@@ -89,8 +138,7 @@ def prepare_ocr_image(image):
     image = ImageOps.exif_transpose(image)
     image = image.convert("RGB")
 
-    # Avoid unnecessarily large images.
-    max_dimension = 1800
+    max_dimension = 1600
 
     if max(image.size) > max_dimension:
         image.thumbnail(
@@ -98,8 +146,8 @@ def prepare_ocr_image(image):
             Image.Resampling.LANCZOS
         )
 
-    # Slightly enlarge small images.
     elif max(image.size) < 1000:
+
         new_size = (
             int(image.width * 1.5),
             int(image.height * 1.5)
@@ -110,7 +158,6 @@ def prepare_ocr_image(image):
             Image.Resampling.LANCZOS
         )
 
-    # One lightweight enhancement.
     image = ImageOps.grayscale(image)
     image = ImageOps.autocontrast(image)
 
@@ -121,15 +168,18 @@ def prepare_ocr_image(image):
 # OCR processing
 # --------------------------------------------------
 
-def read_ocr_data(image, page_mode):
+def read_ocr_data(image, page_mode, timeout=10):
 
-    config = f"--oem 1 --psm {page_mode}"
+    config = (
+        f"--oem 1 --psm {page_mode} "
+        "-c preserve_interword_spaces=1"
+    )
 
     return pytesseract.image_to_data(
         image,
         output_type=pytesseract.Output.DICT,
         config=config,
-        timeout=15
+        timeout=timeout
     )
 
 
@@ -233,7 +283,7 @@ def scan_appliance_label(image_array):
 
     prepared_image = prepare_ocr_image(image)
 
-    # First attempt: fast standard label recognition.
+    # First attempt: standard appliance label recognition.
     ocr_data = read_ocr_data(
         prepared_image,
         6
@@ -249,11 +299,15 @@ def scan_appliance_label(image_array):
         ocr_results
     )
 
-    # Retry only when the first attempt finds no wattage.
+    # Targeted fallback: retry only if wattage is missing.
     if not candidates:
 
+        enhanced_image = ImageEnhance.Contrast(
+            prepared_image
+        ).enhance(1.5)
+
         fallback_data = read_ocr_data(
-            prepared_image,
+            enhanced_image,
             11
         )
 
@@ -270,7 +324,6 @@ def scan_appliance_label(image_array):
         if fallback_candidates:
             candidates = fallback_candidates
 
-        # Keep the better OCR text result.
         if (
             fallback_candidates
             or len(fallback_lines) > len(extracted_text)
