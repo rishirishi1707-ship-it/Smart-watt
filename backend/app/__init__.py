@@ -19,15 +19,24 @@ def create_app():
     print("UPLOAD LIMIT:", app.config["MAX_CONTENT_LENGTH"])
     print("FORM MEMORY LIMIT:", app.config["MAX_FORM_MEMORY_SIZE"])
 
-    # Allow local development and deployed Netlify frontend
-    CORS(app, resources={
-        r"/api/*": {
-            "origins": [
-                "http://localhost:5173",
-                "https://smart-watt-electricity-tracker.netlify.app"
-            ]
+    # Allow local development, Netlify and Capacitor Android
+    allowed_origins = [
+        "http://localhost:5173",
+        "https://smart-watt-electricity-tracker.netlify.app",
+        "https://localhost",
+        "http://localhost"
+    ]
+
+    CORS(
+        app,
+        resources={
+            r"/api/*": {
+                "origins": allowed_origins,
+                "methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+                "allow_headers": ["Content-Type", "Authorization"]
+            }
         }
-    })
+    )
 
     # Initialize database
     db.init_app(app)
