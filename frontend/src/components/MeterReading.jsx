@@ -11,7 +11,7 @@ import {
   CheckCircle,
 } from 'lucide-react'
 
-import { apiUrl } from '../api'
+import { apiFetch } from '../api'
 
 function getTodayDate() {
   const today = new Date()
@@ -52,12 +52,9 @@ export default function MeterReading({ darkMode = true }) {
 
   const muted = isDark ? 'text-gray-400' : 'text-gray-500'
 
-  // Fetch all meters belonging to the current user.
+  // Fetch meters belonging to the authenticated user.
   const fetchMeters = async (preferredMeterId = null) => {
-    const response = await fetch(
-      apiUrl('/api/meters?user_id=1')
-    )
-
+    const response = await apiFetch('/api/meters')
     const data = await response.json()
 
     if (!response.ok) {
@@ -95,8 +92,8 @@ export default function MeterReading({ darkMode = true }) {
     }
 
     try {
-      const response = await fetch(
-        apiUrl(`/api/meters/${meterId}/readings`)
+      const response = await apiFetch(
+        `/api/meters/${meterId}/readings`
       )
 
       const data = await response.json()
@@ -159,20 +156,16 @@ export default function MeterReading({ darkMode = true }) {
     try {
       setAddingMeter(true)
 
-      const response = await fetch(
-        apiUrl('/api/meters'),
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            user_id: 1,
-            meter_name: name,
-            meter_number: number,
-          }),
-        }
-      )
+      const response = await apiFetch('/api/meters', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          meter_name: name,
+          meter_number: number,
+        }),
+      })
 
       const data = await response.json()
 
@@ -270,8 +263,8 @@ export default function MeterReading({ darkMode = true }) {
     try {
       setSaving(true)
 
-      const response = await fetch(
-        apiUrl(`/api/meters/${selectedMeter}/readings`),
+      const response = await apiFetch(
+        `/api/meters/${selectedMeter}/readings`,
         {
           method: 'POST',
           headers: {
@@ -372,9 +365,7 @@ export default function MeterReading({ darkMode = true }) {
         </div>
 
         <form onSubmit={handleAddMeter} className="space-y-4">
-
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-
             <div>
               <label className="block text-sm mb-2">
                 Meter Name
@@ -406,7 +397,6 @@ export default function MeterReading({ darkMode = true }) {
                 required
               />
             </div>
-
           </div>
 
           <button
@@ -417,7 +407,6 @@ export default function MeterReading({ darkMode = true }) {
             <Plus size={18} />
             {addingMeter ? 'Adding Meter...' : 'Add Meter'}
           </button>
-
         </form>
       </div>
 
@@ -437,7 +426,6 @@ export default function MeterReading({ darkMode = true }) {
         </div>
       ) : (
         <>
-
           {/* Meter Selection */}
           <div className={`p-5 rounded-2xl border ${card}`}>
             <label className="block text-sm font-medium mb-2">
@@ -487,9 +475,7 @@ export default function MeterReading({ darkMode = true }) {
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4">
-
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-
                 <div>
                   <label className="block text-sm mb-2">
                     Current Meter Reading (kWh)
@@ -525,7 +511,6 @@ export default function MeterReading({ darkMode = true }) {
                     required
                   />
                 </div>
-
               </div>
 
               {previousReading || nextReading ? (
@@ -594,23 +579,17 @@ export default function MeterReading({ darkMode = true }) {
                 className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold disabled:opacity-50"
               >
                 <Zap size={18} />
-
                 {saving ? 'Saving...' : 'Save Meter Reading'}
               </button>
-
             </form>
           </div>
 
           {/* Summary Cards */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-
             <div className={`p-5 rounded-2xl border ${card}`}>
               <div className="flex items-center gap-2 mb-2">
                 <Gauge className="text-blue-500" />
-
-                <span className={muted}>
-                  Latest Reading
-                </span>
+                <span className={muted}>Latest Reading</span>
               </div>
 
               <p className="text-2xl font-bold">
@@ -623,17 +602,13 @@ export default function MeterReading({ darkMode = true }) {
             <div className={`p-5 rounded-2xl border ${card}`}>
               <div className="flex items-center gap-2 mb-2">
                 <Zap className="text-yellow-500" />
-
-                <span className={muted}>
-                  Recorded Consumption
-                </span>
+                <span className={muted}>Recorded Consumption</span>
               </div>
 
               <p className="text-2xl font-bold">
                 {totalConsumption.toFixed(3)} kWh
               </p>
             </div>
-
           </div>
 
           {/* Reading History */}
@@ -651,9 +626,7 @@ export default function MeterReading({ darkMode = true }) {
                 type="button"
                 onClick={() => fetchReadings(selectedMeter)}
                 className={`p-2 rounded-lg ${
-                  isDark
-                    ? 'hover:bg-gray-800'
-                    : 'hover:bg-gray-100'
+                  isDark ? 'hover:bg-gray-800' : 'hover:bg-gray-100'
                 }`}
                 title="Refresh history"
               >
@@ -668,20 +641,11 @@ export default function MeterReading({ darkMode = true }) {
             ) : (
               <div className="w-full overflow-x-auto overscroll-x-contain">
                 <table className="w-full min-w-[560px] text-sm text-left">
-
                   <thead className={muted}>
                     <tr className="border-b border-gray-500/20">
-                      <th className="py-3 pr-4 whitespace-nowrap">
-                        Date
-                      </th>
-
-                      <th className="py-3 pr-4 whitespace-nowrap">
-                        Meter Reading
-                      </th>
-
-                      <th className="py-3 whitespace-nowrap">
-                        Consumption
-                      </th>
+                      <th className="py-3 pr-4 whitespace-nowrap">Date</th>
+                      <th className="py-3 pr-4 whitespace-nowrap">Meter Reading</th>
+                      <th className="py-3 whitespace-nowrap">Consumption</th>
                     </tr>
                   </thead>
 
@@ -693,11 +657,7 @@ export default function MeterReading({ darkMode = true }) {
                       >
                         <td className="py-4 pr-4 whitespace-nowrap">
                           <span className="flex items-center gap-2 whitespace-nowrap">
-                            <CalendarDays
-                              size={15}
-                              className="shrink-0"
-                            />
-
+                            <CalendarDays size={15} className="shrink-0" />
                             {reading.reading_date}
                           </span>
                         </td>
@@ -714,15 +674,12 @@ export default function MeterReading({ darkMode = true }) {
                       </tr>
                     ))}
                   </tbody>
-
                 </table>
               </div>
             )}
           </div>
-
         </>
       )}
-
     </div>
   )
 }

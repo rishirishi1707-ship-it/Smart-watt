@@ -10,7 +10,7 @@ import {
   Save,
   X,
 } from 'lucide-react'
-import { apiUrl } from '../api'
+import { apiFetch } from '../api'
 
 function SavedAppliances({ darkMode }) {
   const [appliances, setAppliances] = useState([])
@@ -32,23 +32,24 @@ function SavedAppliances({ darkMode }) {
     setError('')
 
     try {
-      const response = await fetch(
-        apiUrl('/api/appliances?user_id=1')
-      )
+      const response = await apiFetch('/api/appliances')
       const data = await response.json()
 
       if (!response.ok) {
         throw new Error(data.message || 'Unable to retrieve appliances.')
       }
 
-      // Newest appliance IDs appear first.
-      const sortedAppliances = [...(data.appliances || [])].sort(
+      const applianceList = Array.isArray(data)
+        ? data
+        : data.appliances || []
+
+      const sortedAppliances = [...applianceList].sort(
         (a, b) => Number(b.id) - Number(a.id)
       )
 
       setAppliances(sortedAppliances)
     } catch (err) {
-      setError(err.message)
+      setError(err.message || 'Unable to retrieve appliances.')
     } finally {
       setLoading(false)
     }
@@ -74,7 +75,6 @@ function SavedAppliances({ darkMode }) {
     }
   }, [fetchAppliances])
 
-  // Start editing an appliance
   const handleEdit = (appliance) => {
     setEditingId(appliance.id)
 
@@ -88,7 +88,6 @@ function SavedAppliances({ darkMode }) {
     setError('')
   }
 
-  // Handle edit form changes
   const handleEditChange = (event) => {
     const { name, value } = event.target
 
@@ -98,7 +97,6 @@ function SavedAppliances({ darkMode }) {
     }))
   }
 
-  // Cancel editing
   const handleCancelEdit = () => {
     setEditingId(null)
 
@@ -110,7 +108,6 @@ function SavedAppliances({ darkMode }) {
     })
   }
 
-  // Save edited appliance
   const handleUpdate = async (applianceId) => {
     const parsedWattage = Number(editForm.wattage)
     const parsedQuantity = Number(editForm.quantity)
@@ -137,8 +134,8 @@ function SavedAppliances({ darkMode }) {
     setError('')
 
     try {
-      const response = await fetch(
-        apiUrl(`/api/appliances/${applianceId}`),
+      const response = await apiFetch(
+        `/api/appliances/${applianceId}`,
         {
           method: 'PUT',
           headers: {
@@ -165,13 +162,12 @@ function SavedAppliances({ darkMode }) {
 
       window.dispatchEvent(new Event('appliances-updated'))
     } catch (err) {
-      setError(err.message)
+      setError(err.message || 'Unable to update appliance.')
     } finally {
       setActionLoadingId(null)
     }
   }
 
-  // Delete appliance
   const handleDelete = async (appliance) => {
     const confirmed = window.confirm(
       `Are you sure you want to delete "${appliance.appliance_name}"?`
@@ -183,8 +179,8 @@ function SavedAppliances({ darkMode }) {
     setError('')
 
     try {
-      const response = await fetch(
-        apiUrl(`/api/appliances/${appliance.id}`),
+      const response = await apiFetch(
+        `/api/appliances/${appliance.id}`,
         {
           method: 'DELETE',
         }
@@ -204,7 +200,7 @@ function SavedAppliances({ darkMode }) {
 
       window.dispatchEvent(new Event('appliances-updated'))
     } catch (err) {
-      setError(err.message)
+      setError(err.message || 'Unable to delete appliance.')
     } finally {
       setActionLoadingId(null)
     }
@@ -221,7 +217,6 @@ function SavedAppliances({ darkMode }) {
   return (
     <section className="mt-8">
 
-      {/* Heading */}
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 text-xl font-bold">
@@ -248,14 +243,12 @@ function SavedAppliances({ darkMode }) {
         </button>
       </div>
 
-      {/* Loading */}
       {loading && (
         <p className="py-6 text-center text-slate-400">
           Loading saved appliances...
         </p>
       )}
 
-      {/* Error */}
       {!loading && error && (
         <div className="mb-4 flex items-center gap-2 rounded-xl bg-red-500/10 p-4 text-red-500">
           <AlertCircle size={20} className="shrink-0" />
@@ -263,7 +256,6 @@ function SavedAppliances({ darkMode }) {
         </div>
       )}
 
-      {/* Empty State */}
       {!loading && !error && appliances.length === 0 && (
         <div className={`rounded-xl border border-dashed p-8 text-center ${cardStyle}`}>
           <Plug size={32} className="mx-auto mb-3 text-slate-400" />
@@ -278,7 +270,6 @@ function SavedAppliances({ darkMode }) {
         </div>
       )}
 
-      {/* Saved Appliance Cards */}
       {!loading && appliances.length > 0 && (
         <>
           <p className="mb-4 text-sm text-slate-400">

@@ -2,28 +2,50 @@
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, g
 from sqlalchemy import asc, desc
+from sqlalchemy.exc import IntegrityError
 from werkzeug.security import generate_password_hash
 
 from extensions import db
 from app.models import User, Meter, MeterReading
+from app.utils.auth import create_access_token, token_required
+
 
 meter_bp = Blueprint("meter_api", __name__)
 
 
-# 1. Create a user (temporary registration endpoint for development)
+# --------------------------------------------------
+# 1. CREATE USER (LEGACY REGISTRATION COMPATIBILITY)
+# --------------------------------------------------
+
 @meter_bp.route("/api/users", methods=["POST"])
 def create_user():
+
     data = request.get_json(silent=True) or {}
 
-    full_name = data.get("full_name", "").strip()
-    email = data.get("email", "").strip().lower()
-    password = data.get("password", "")
+    full_name = data.get("full_name")
+    email = data.get("email")
+    password = data.get("password")
+
+    if not all(isinstance(value, str) for value in (
+        full_name, email, password
+    )):
+        return jsonify({
+            "error": "Name, email and password are required"
+        }), 400
+
+    full_name = full_name.strip()
+    email = email.strip().lower()
 
     if not full_name or not email or not password:
         return jsonify({
             "error": "Name, email and password are required"
+        }), 400
+
+    if len(full_name) > 100 or len(email) > 120 or "@" not in email:
+        return jsonify({
+            "error": "Enter valid name and email details"
         }), 400
 
     if len(password) < 8:
@@ -46,10 +68,25 @@ def create_user():
         db.session.add(user)
         db.session.commit()
 
+        token = create_access_token(user)
+
         return jsonify({
             "message": "User created successfully",
+            "token": token,
+            "user": {
+                "id": user.id,
+                "full_name": user.full_name,
+                "email": user.email
+            },
             "user_id": user.id
         }), 201
+
+    except IntegrityError:
+        db.session.rollback()
+
+        return jsonify({
+            "error": "Email already registered"
+        }), 409
 
     except Exception:
         db.session.rollback()
@@ -59,29 +96,40 @@ def create_user():
         }), 500
 
 
-# 2. Add a meter for a user
-# Meter number is optional.
+# --------------------------------------------------
+# 2. CREATE METER FOR LOGGED-IN USER
+# --------------------------------------------------
+
 @meter_bp.route("/api/meters", methods=["POST"])
+@token_required
 def create_meter():
+
     data = request.get_json(silent=True) or {}
 
-    user_id = data.get("user_id")
-    meter_number = (data.get("meter_number") or "").strip() or None
-    meter_name = (data.get("meter_name") or "").strip()
+    meter_number = (
+        data.get("meter_number") or ""
+    ).strip() or None
 
-    if not user_id or not meter_name:
+    meter_name = data.get("meter_name")
+
+    if not isinstance(meter_name, str) or not meter_name.strip():
         return jsonify({
-            "error": "user_id and meter_name are required"
+            "error": "meter_name is required"
         }), 400
 
-    user = db.session.get(User, user_id)
+    meter_name = meter_name.strip()
 
-    if not user:
+    if len(meter_name) > 100:
         return jsonify({
-            "error": "User not found"
-        }), 404
+            "error": "Meter name must not exceed 100 characters"
+        }), 400
 
-    # Check duplicate meter numbers only when provided.
+    if meter_number and len(meter_number) > 50:
+        return jsonify({
+            "error": "Meter number must not exceed 50 characters"
+        }), 400
+
+    # Check duplicate meter numbers when provided.
     if meter_number:
         existing_meter = Meter.query.filter_by(
             meter_number=meter_number
@@ -92,8 +140,9 @@ def create_meter():
                 "error": "Meter number already exists"
             }), 409
 
+    # Never trust a user_id supplied by the frontend.
     meter = Meter(
-        user_id=user_id,
+        user_id=g.current_user.id,
         meter_number=meter_number,
         meter_name=meter_name
     )
@@ -109,6 +158,13 @@ def create_meter():
             "meter_number": meter.meter_number
         }), 201
 
+    except IntegrityError:
+        db.session.rollback()
+
+        return jsonify({
+            "error": "Meter number already exists"
+        }), 409
+
     except Exception:
         db.session.rollback()
 
@@ -117,19 +173,32 @@ def create_meter():
         }), 500
 
 
-# 3. Add a meter reading (supports historical readings)
-@meter_bp.route("/api/meters/<int:meter_id>/readings", methods=["POST"])
+# --------------------------------------------------
+# 3. ADD METER READING
+# Supports historical readings
+# --------------------------------------------------
+
+@meter_bp.route(
+    "/api/meters/<int:meter_id>/readings",
+    methods=["POST"]
+)
+@token_required
 def add_reading(meter_id):
+
     data = request.get_json(silent=True) or {}
 
-    meter = db.session.get(Meter, meter_id)
+    # Verify meter ownership.
+    meter = Meter.query.filter_by(
+        id=meter_id,
+        user_id=g.current_user.id
+    ).first()
 
     if not meter:
         return jsonify({
             "error": "Meter not found"
         }), 404
 
-    # Validate reading value
+    # Validate reading value.
     try:
         reading_value = Decimal(str(data.get("reading_value")))
 
@@ -141,7 +210,7 @@ def add_reading(meter_id):
             "error": "Enter a valid non-negative reading_value"
         }), 400
 
-    # Validate reading date
+    # Validate reading date.
     try:
         reading_date = date.fromisoformat(
             data.get("reading_date", "")
@@ -152,7 +221,7 @@ def add_reading(meter_id):
             "error": "reading_date must use YYYY-MM-DD format"
         }), 400
 
-    # Prevent duplicate readings on the same date
+    # Prevent duplicate readings on the same date.
     existing_reading = MeterReading.query.filter_by(
         meter_id=meter_id,
         reading_date=reading_date
@@ -163,7 +232,7 @@ def add_reading(meter_id):
             "error": "A meter reading already exists for this date."
         }), 409
 
-    # Find the immediately previous chronological reading
+    # Find immediately previous chronological reading.
     previous = (
         MeterReading.query
         .filter(
@@ -177,7 +246,7 @@ def add_reading(meter_id):
         .first()
     )
 
-    # Find the immediately next chronological reading
+    # Find immediately next chronological reading.
     following = (
         MeterReading.query
         .filter(
@@ -191,7 +260,7 @@ def add_reading(meter_id):
         .first()
     )
 
-    # New reading cannot be lower than the previous reading
+    # New reading cannot be lower than previous reading.
     if previous and reading_value < previous.reading_value:
         return jsonify({
             "error": (
@@ -200,7 +269,7 @@ def add_reading(meter_id):
             )
         }), 400
 
-    # New reading cannot be higher than the following reading
+    # New reading cannot be higher than following reading.
     if following and reading_value > following.reading_value:
         return jsonify({
             "error": (
@@ -209,8 +278,10 @@ def add_reading(meter_id):
             )
         }), 400
 
-    # Calculate consumption from the previous chronological reading
-    previous_value = previous.reading_value if previous else None
+    # Calculate consumption.
+    previous_value = (
+        previous.reading_value if previous else None
+    )
 
     consumed_units = (
         reading_value - previous_value
@@ -254,10 +325,23 @@ def add_reading(meter_id):
         }), 500
 
 
-# 4. View all readings for a meter in chronological order
-@meter_bp.route("/api/meters/<int:meter_id>/readings", methods=["GET"])
+# --------------------------------------------------
+# 4. GET METER READINGS
+# Chronological order
+# --------------------------------------------------
+
+@meter_bp.route(
+    "/api/meters/<int:meter_id>/readings",
+    methods=["GET"]
+)
+@token_required
 def get_readings(meter_id):
-    meter = db.session.get(Meter, meter_id)
+
+    # Verify meter ownership.
+    meter = Meter.query.filter_by(
+        id=meter_id,
+        user_id=g.current_user.id
+    ).first()
 
     if not meter:
         return jsonify({
@@ -277,6 +361,7 @@ def get_readings(meter_id):
     result = []
 
     for index, reading in enumerate(readings):
+
         previous = readings[index - 1] if index > 0 else None
 
         result.append({
@@ -284,7 +369,10 @@ def get_readings(meter_id):
             "reading_value": float(reading.reading_value),
             "reading_date": reading.reading_date.isoformat(),
             "consumed_units": (
-                float(reading.reading_value - previous.reading_value)
+                float(
+                    reading.reading_value -
+                    previous.reading_value
+                )
                 if previous
                 else None
             )
@@ -297,22 +385,17 @@ def get_readings(meter_id):
     }), 200
 
 
-# 5. Get all meters for a user
+# --------------------------------------------------
+# 5. GET METERS FOR LOGGED-IN USER
+# --------------------------------------------------
+
 @meter_bp.route("/api/meters", methods=["GET"])
+@token_required
 def get_meters():
-    user_id = request.args.get("user_id", type=int)
 
-    if not user_id:
-        return jsonify({
-            "error": "user_id is required"
-        }), 400
-
-    user = db.session.get(User, user_id)
-
-    if not user:
-        return jsonify({
-            "error": "User not found"
-        }), 404
+    # Ignore user_id query parameter.
+    # The signed token determines account ownership.
+    user_id = g.current_user.id
 
     meters = (
         Meter.query

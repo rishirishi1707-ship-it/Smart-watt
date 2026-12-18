@@ -8,16 +8,24 @@ import {
   Sun,
   CheckCircle,
   Save,
+  LogOut,
+  ShieldCheck,
 } from 'lucide-react'
 
-function Settings({ darkMode, setDarkMode }) {
-  const [profileName, setProfileName] = useState(() => {
-    return localStorage.getItem('smart-watt-profile-name') || 'Smart Watt User'
-  })
+function Settings({ darkMode, setDarkMode, user, onLogout }) {
+  const [profileName, setProfileName] = useState(
+    () =>
+      user?.full_name ||
+      localStorage.getItem('smart-watt-profile-name') ||
+      'Smart Watt User'
+  )
 
-  const [email, setEmail] = useState(() => {
-    return localStorage.getItem('smart-watt-profile-email') || ''
-  })
+  const [email, setEmail] = useState(
+    () =>
+      user?.email ||
+      localStorage.getItem('smart-watt-profile-email') ||
+      ''
+  )
 
   const [saved, setSaved] = useState(false)
 
@@ -32,22 +40,84 @@ function Settings({ darkMode, setDarkMode }) {
   const muted = darkMode ? 'text-slate-400' : 'text-slate-500'
 
   useEffect(() => {
+    if (user?.full_name) {
+      setProfileName(user.full_name)
+    }
+
+    if (user?.email) {
+      setEmail(user.email)
+    }
+  }, [user?.full_name, user?.email])
+
+  useEffect(() => {
     setSaved(false)
   }, [profileName, email])
 
   const handleSaveProfile = (e) => {
     e.preventDefault()
 
-    localStorage.setItem('smart-watt-profile-name', profileName.trim())
-    localStorage.setItem('smart-watt-profile-email', email.trim())
+    const trimmedName = profileName.trim()
+    const trimmedEmail = email.trim()
 
-    setProfileName(profileName.trim())
-    setEmail(email.trim())
+    if (!trimmedName) return
+
+    localStorage.setItem('smart-watt-profile-name', trimmedName)
+    localStorage.setItem('smart-watt-profile-email', trimmedEmail)
+
+    setProfileName(trimmedName)
+    setEmail(trimmedEmail)
     setSaved(true)
   }
 
   return (
     <div className="space-y-6">
+
+      {/* Account Information */}
+      <section className={`rounded-2xl border p-6 ${card}`}>
+        <div className="flex items-center gap-3 mb-6">
+          <ShieldCheck className="text-emerald-500" size={22} />
+
+          <div>
+            <h3 className="text-lg font-semibold">Account Information</h3>
+            <p className={`text-sm ${muted}`}>
+              Your authenticated Smart Watt account.
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-4 max-w-xl">
+          <div>
+            <p className={`text-sm mb-1 ${muted}`}>Account Name</p>
+            <p className="font-medium">
+              {user?.full_name || profileName}
+            </p>
+          </div>
+
+          <div>
+            <p className={`text-sm mb-1 ${muted}`}>Registered Email</p>
+            <p className="font-medium break-all">
+              {user?.email || email || 'Not available'}
+            </p>
+          </div>
+
+          <div>
+            <p className={`text-sm mb-1 ${muted}`}>Account Status</p>
+            <span className="inline-flex items-center gap-2 text-sm text-emerald-500">
+              <CheckCircle size={16} />
+              Logged in
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onLogout}
+            className="flex items-center gap-2 rounded-xl bg-red-500/10 px-5 py-3 font-medium text-red-500 transition hover:bg-red-500/20"
+          >
+            <LogOut size={18} />
+            Logout
+          </button>
+        </div>
+      </section>
 
       {/* Profile Settings */}
       <section className={`rounded-2xl border p-6 ${card}`}>
@@ -57,14 +127,13 @@ function Settings({ darkMode, setDarkMode }) {
           <div>
             <h3 className="text-lg font-semibold">User Profile</h3>
             <p className={`text-sm ${muted}`}>
-              Manage your basic profile information.
+              Manage your local display preferences.
             </p>
           </div>
         </div>
 
         <form onSubmit={handleSaveProfile}>
           <div className="space-y-4 max-w-xl">
-
             <div>
               <label className="block text-sm mb-2">
                 Display Name
@@ -76,6 +145,7 @@ function Settings({ darkMode, setDarkMode }) {
                 onChange={(e) => setProfileName(e.target.value)}
                 className={`w-full rounded-xl border px-4 py-3 outline-none focus:ring-2 focus:ring-emerald-500 ${input}`}
                 placeholder="Enter your name"
+                maxLength={100}
                 required
               />
             </div>
@@ -108,7 +178,6 @@ function Settings({ darkMode, setDarkMode }) {
                 Profile saved successfully!
               </p>
             )}
-
           </div>
         </form>
       </section>
@@ -127,16 +196,13 @@ function Settings({ darkMode, setDarkMode }) {
         </div>
 
         <div className="flex flex-wrap gap-4">
-
           <button
             type="button"
             onClick={() => setDarkMode(false)}
             className={`flex items-center gap-3 rounded-xl border px-5 py-4 transition ${
               !darkMode
                 ? 'border-emerald-500 bg-emerald-500/10'
-                : darkMode
-                  ? 'border-slate-700 hover:bg-slate-800'
-                  : 'border-slate-200 hover:bg-slate-100'
+                : 'border-slate-700 hover:bg-slate-800'
             }`}
           >
             <Sun className="text-amber-500" size={22} />
@@ -163,7 +229,6 @@ function Settings({ darkMode, setDarkMode }) {
               <CheckCircle className="text-emerald-500" size={18} />
             )}
           </button>
-
         </div>
       </section>
 
@@ -184,7 +249,6 @@ function Settings({ darkMode, setDarkMode }) {
         </div>
 
         <div className="space-y-3 text-sm">
-
           <div className="flex justify-between gap-4">
             <span className={muted}>Application</span>
             <span className="font-medium">Smart Watt</span>
@@ -199,7 +263,6 @@ function Settings({ darkMode, setDarkMode }) {
             <span className={muted}>Platform</span>
             <span className="font-medium">Web Application</span>
           </div>
-
         </div>
       </section>
 

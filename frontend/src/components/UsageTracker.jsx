@@ -9,7 +9,7 @@ import {
   RefreshCw,
   AlertCircle,
 } from 'lucide-react'
-import { apiUrl } from '../api'
+import { apiFetch } from '../api'
 
 function getTodayDate() {
   const today = new Date()
@@ -55,15 +55,12 @@ function UsageTracker({ darkMode }) {
     ? 'bg-slate-900 border-slate-600 text-white [color-scheme:dark]'
     : 'bg-white border-slate-300 text-slate-900 [color-scheme:light]'
 
-  // Fetch saved appliances
   const fetchAppliances = useCallback(async () => {
     setLoading(true)
     setError('')
 
     try {
-      const response = await fetch(
-        apiUrl('/api/appliances?user_id=1')
-      )
+      const response = await apiFetch('/api/appliances')
       const data = await response.json()
 
       if (!response.ok) {
@@ -80,8 +77,6 @@ function UsageTracker({ darkMode }) {
 
       setAppliances(list)
 
-      // Keep the existing selection if it still exists.
-      // Otherwise, select the first available appliance.
       setSelectedId((currentId) => {
         const stillExists = list.some(
           (item) => String(item.id) === String(currentId)
@@ -103,8 +98,6 @@ function UsageTracker({ darkMode }) {
     }
   }, [])
 
-  // Load appliances when the component opens.
-  // Also refresh when an appliance is added, edited or deleted.
   useEffect(() => {
     fetchAppliances()
 
@@ -125,7 +118,6 @@ function UsageTracker({ darkMode }) {
     }
   }, [fetchAppliances])
 
-  // Load usage history for the selected appliance.
   useEffect(() => {
     if (!selectedId) {
       setHistory([])
@@ -139,8 +131,8 @@ function UsageTracker({ darkMode }) {
       setError('')
 
       try {
-        const response = await fetch(
-          apiUrl(`/api/appliances/${selectedId}/usage`),
+        const response = await apiFetch(
+          `/api/appliances/${selectedId}/usage`,
           { signal: controller.signal }
         )
 
@@ -171,7 +163,6 @@ function UsageTracker({ darkMode }) {
     return () => controller.abort()
   }, [selectedId])
 
-  // Save appliance usage.
   const handleSaveUsage = async (event) => {
     event.preventDefault()
 
@@ -197,8 +188,8 @@ function UsageTracker({ darkMode }) {
     setSuccess('')
 
     try {
-      const response = await fetch(
-        apiUrl(`/api/appliances/${selectedId}/usage`),
+      const response = await apiFetch(
+        `/api/appliances/${selectedId}/usage`,
         {
           method: 'POST',
           headers: {
@@ -227,9 +218,8 @@ function UsageTracker({ darkMode }) {
 
       setHoursUsed('')
 
-      // Refresh history after saving.
-      const historyResponse = await fetch(
-        apiUrl(`/api/appliances/${selectedId}/usage`)
+      const historyResponse = await apiFetch(
+        `/api/appliances/${selectedId}/usage`
       )
 
       const historyData = await historyResponse.json()
@@ -252,7 +242,6 @@ function UsageTracker({ darkMode }) {
   return (
     <section className="mt-8 space-y-6">
 
-      {/* Heading */}
       <div>
         <h2 className="flex items-center gap-2 text-2xl font-bold">
           <Clock className="text-emerald-500" size={25} />
@@ -264,14 +253,12 @@ function UsageTracker({ darkMode }) {
         </p>
       </div>
 
-      {/* Loading */}
       {loading && (
         <p className="py-6 text-center text-slate-400">
           Loading appliances...
         </p>
       )}
 
-      {/* No appliances */}
       {!loading && appliances.length === 0 && (
         <div className={`rounded-xl border p-6 text-center ${cardStyle}`}>
           <Zap size={30} className="mx-auto mb-3 text-slate-400" />
@@ -295,7 +282,6 @@ function UsageTracker({ darkMode }) {
         </div>
       )}
 
-      {/* Usage Form */}
       {!loading && appliances.length > 0 && (
         <form
           onSubmit={handleSaveUsage}
@@ -318,7 +304,6 @@ function UsageTracker({ darkMode }) {
             </button>
           </div>
 
-          {/* Appliance Selection */}
           <div>
             <label className="mb-2 block text-sm font-medium">
               Select Appliance
@@ -356,7 +341,6 @@ function UsageTracker({ darkMode }) {
             )}
           </div>
 
-          {/* Usage Date */}
           <div>
             <label className="mb-2 flex items-center gap-2 text-sm font-medium">
               <CalendarDays size={17} />
@@ -373,7 +357,6 @@ function UsageTracker({ darkMode }) {
             />
           </div>
 
-          {/* Hours Used */}
           <div>
             <label className="mb-2 block text-sm font-medium">
               Hours Used Per Day
@@ -396,7 +379,6 @@ function UsageTracker({ darkMode }) {
             </p>
           </div>
 
-          {/* Estimated Consumption */}
           <div className="rounded-xl bg-emerald-500/10 p-5">
             <div className="flex items-center gap-2 text-emerald-500">
               <Zap size={20} />
@@ -423,7 +405,6 @@ function UsageTracker({ darkMode }) {
             )}
           </div>
 
-          {/* Save Button */}
           <button
             type="submit"
             disabled={saving || !selectedId || !selectedAppliance}
@@ -436,7 +417,6 @@ function UsageTracker({ darkMode }) {
         </form>
       )}
 
-      {/* Error */}
       {error && (
         <div className="flex items-center gap-2 rounded-lg bg-red-500/10 p-4 text-red-500">
           <AlertCircle size={19} />
@@ -444,14 +424,12 @@ function UsageTracker({ darkMode }) {
         </div>
       )}
 
-      {/* Success */}
       {success && (
         <div className="rounded-lg bg-emerald-500/10 p-4 text-emerald-500">
           {success}
         </div>
       )}
 
-      {/* Usage History */}
       {!loading && selectedId && (
         <div className={`rounded-xl border p-6 ${cardStyle}`}>
 

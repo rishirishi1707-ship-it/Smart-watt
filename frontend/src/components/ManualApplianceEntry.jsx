@@ -1,7 +1,6 @@
-
 import { useEffect, useState } from 'react'
 import { Plus, Save, Zap } from 'lucide-react'
-import { apiUrl } from '../api'
+import { apiUrl, apiFetch } from '../api'
 
 function ManualApplianceEntry({ darkMode }) {
   const [catalogue, setCatalogue] = useState([])
@@ -98,13 +97,12 @@ function ManualApplianceEntry({ darkMode }) {
     setSaving(true)
 
     try {
-      const response = await fetch(apiUrl('/api/appliances'), {
+      const response = await apiFetch('/api/appliances', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          user_id: 1,
           appliance_name: applianceName.trim(),
           category,
           wattage: watts,
@@ -115,11 +113,13 @@ function ManualApplianceEntry({ darkMode }) {
       const data = await response.json()
 
       if (!response.ok) {
-        throw new Error(data.message || 'Unable to save appliance.')
+        throw new Error(
+          data.message || data.error || 'Unable to save appliance.'
+        )
       }
 
       setSavedAppliance({
-        name: applianceName,
+        name: applianceName.trim(),
         category,
         wattage: watts,
         quantity: count,
@@ -128,7 +128,6 @@ function ManualApplianceEntry({ darkMode }) {
 
       setSuccess('Appliance saved successfully!')
 
-      // Automatically refresh saved appliances
       window.dispatchEvent(new Event('appliances-updated'))
 
     } catch (err) {
@@ -141,7 +140,6 @@ function ManualApplianceEntry({ darkMode }) {
   return (
     <div className="space-y-5">
 
-      {/* Heading */}
       <div>
         <div className="flex items-center gap-2">
           <Plus className="text-blue-500" size={22} />
@@ -156,14 +154,12 @@ function ManualApplianceEntry({ darkMode }) {
         </p>
       </div>
 
-      {/* Error */}
       {error && (
         <div className="rounded-lg bg-red-500/10 p-3 text-sm text-red-500">
           {error}
         </div>
       )}
 
-      {/* Success */}
       {success && (
         <div className="rounded-lg bg-green-500/10 p-3 text-sm text-green-500">
           {success}
@@ -172,7 +168,6 @@ function ManualApplianceEntry({ darkMode }) {
 
       <form onSubmit={handleSave} className="space-y-4">
 
-        {/* Appliance Selection */}
         <div>
           <label className="mb-2 block text-sm font-medium">
             Select appliance
@@ -219,7 +214,6 @@ function ManualApplianceEntry({ darkMode }) {
           </select>
         </div>
 
-        {/* Appliance Name */}
         <div>
           <label className="mb-2 block text-sm font-medium">
             Appliance name
@@ -237,7 +231,6 @@ function ManualApplianceEntry({ darkMode }) {
           />
         </div>
 
-        {/* Category */}
         <div>
           <label className="mb-2 block text-sm font-medium">
             Category
@@ -254,7 +247,6 @@ function ManualApplianceEntry({ darkMode }) {
           />
         </div>
 
-        {/* Wattage */}
         <div>
           <label className="mb-2 block text-sm font-medium">
             Wattage (Watts)
@@ -281,7 +273,6 @@ function ManualApplianceEntry({ darkMode }) {
           )}
         </div>
 
-        {/* Quantity */}
         <div>
           <label className="mb-2 block text-sm font-medium">
             Quantity
@@ -300,7 +291,6 @@ function ManualApplianceEntry({ darkMode }) {
           />
         </div>
 
-        {/* Total Load */}
         {Number(wattage) > 0 && Number(quantity) > 0 && (
           <div className="rounded-xl bg-blue-500/10 p-4">
             <div className="flex items-center gap-2 text-blue-500">
@@ -321,7 +311,6 @@ function ManualApplianceEntry({ darkMode }) {
           </div>
         )}
 
-        {/* Save Button */}
         <button
           type="submit"
           disabled={saving || loadingCatalogue}
@@ -333,7 +322,6 @@ function ManualApplianceEntry({ darkMode }) {
 
       </form>
 
-      {/* Saved Details */}
       {savedAppliance && (
         <div className="rounded-xl border border-green-500/40 p-4">
           <h3 className="mb-3 font-bold text-green-500">

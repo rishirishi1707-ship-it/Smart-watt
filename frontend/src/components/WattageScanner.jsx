@@ -10,7 +10,7 @@ import {
   RotateCcw,
 } from 'lucide-react'
 
-import { apiUrl } from '../api'
+import { apiUrl, apiFetch } from '../api'
 
 function WattageScanner({ darkMode = true }) {
   const fileInputRef = useRef(null)
@@ -51,7 +51,6 @@ function WattageScanner({ darkMode = true }) {
     }
   }, [])
 
-  // Decode HTML entities safely without rendering HTML.
   const decodeHtmlEntities = (value) => {
     const namedEntities = {
       amp: '&',
@@ -91,7 +90,6 @@ function WattageScanner({ darkMode = true }) {
     )
   }
 
-  // Reset previous scan and saved data.
   const resetScanData = () => {
     setResult(null)
     setWattage('')
@@ -103,7 +101,6 @@ function WattageScanner({ darkMode = true }) {
     setSuccess('')
   }
 
-  // Clear selected image.
   const clearImage = () => {
     if (previewUrlRef.current) {
       URL.revokeObjectURL(previewUrlRef.current)
@@ -119,7 +116,6 @@ function WattageScanner({ darkMode = true }) {
     }
   }
 
-  // Handle image selection.
   const handleImageChange = (event) => {
     const file = event.target.files?.[0]
 
@@ -156,12 +152,10 @@ function WattageScanner({ darkMode = true }) {
     resetScanData()
   }
 
-  // Open file selector.
   const openFileSelector = () => {
     fileInputRef.current?.click()
   }
 
-  // Scan appliance image.
   const handleScan = async () => {
     if (!image) {
       setError('Please select an appliance image.')
@@ -209,7 +203,6 @@ function WattageScanner({ darkMode = true }) {
     }
   }
 
-  // Save confirmed appliance.
   const handleSave = async () => {
     const parsedWattage = Number(wattage)
     const parsedQuantity = Number(quantity)
@@ -247,13 +240,12 @@ function WattageScanner({ darkMode = true }) {
     setSavedAppliance(null)
 
     try {
-      const response = await fetch(apiUrl('/api/appliances'), {
+      const response = await apiFetch('/api/appliances', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          user_id: 1,
           appliance_name: applianceName.trim(),
           category: category.trim(),
           wattage: parsedWattage,
@@ -289,7 +281,6 @@ function WattageScanner({ darkMode = true }) {
     }
   }
 
-  // Clean OCR text and remove duplicate lines.
   const cleanExtractedText = () => {
     const lines = result?.extracted_text || []
     const uniqueLines = []
@@ -325,14 +316,12 @@ function WattageScanner({ darkMode = true }) {
 
   const extractedLines = cleanExtractedText()
 
-  // Find a matching OCR line.
   const getMatchingLine = (pattern) => {
     return extractedLines.find((line) =>
       pattern.test(line.text)
     )?.text || ''
   }
 
-  // Extract only the useful value from an OCR line.
   const extractValue = (pattern, valuePattern) => {
     const line = getMatchingLine(pattern)
 
@@ -343,7 +332,6 @@ function WattageScanner({ darkMode = true }) {
     return match ? match[1].trim() : line
   }
 
-  // Identify useful appliance information.
   const brandLine = getMatchingLine(
     /\b(bajaj|havells|orient|crompton|usha|atomberg|philips|whirlpool|samsung|lg)\b/i
   )
@@ -412,7 +400,6 @@ function WattageScanner({ darkMode = true }) {
     <div
       className={`mx-auto max-w-3xl space-y-6 rounded-xl border p-6 ${cardStyle}`}
     >
-      {/* Heading */}
       <div>
         <div className="flex items-center gap-3">
           <ScanLine className="h-7 w-7 text-blue-500" />
@@ -428,7 +415,6 @@ function WattageScanner({ darkMode = true }) {
         </p>
       </div>
 
-      {/* Image Upload */}
       <div
         className={`space-y-4 rounded-xl border-2 border-dashed p-6 ${
           darkMode ? 'border-slate-600' : 'border-slate-300'
@@ -506,7 +492,6 @@ function WattageScanner({ darkMode = true }) {
           </div>
         )}
 
-        {/* Scan Button */}
         <button
           type="button"
           onClick={handleScan}
@@ -518,7 +503,6 @@ function WattageScanner({ darkMode = true }) {
         </button>
       </div>
 
-      {/* Error Message */}
       {error && (
         <div className="flex items-start gap-2 rounded-lg bg-red-500/10 p-3 text-sm text-red-500">
           <AlertCircle size={18} className="mt-0.5 shrink-0" />
@@ -526,7 +510,6 @@ function WattageScanner({ darkMode = true }) {
         </div>
       )}
 
-      {/* Success Message */}
       {success && (
         <div className="flex items-center gap-2 rounded-lg bg-green-500/10 p-3 text-sm text-green-500">
           <CheckCircle size={18} />
@@ -534,14 +517,12 @@ function WattageScanner({ darkMode = true }) {
         </div>
       )}
 
-      {/* Scan Results */}
       {result && (
         <div className={`space-y-5 rounded-xl border p-5 ${cardStyle}`}>
           <h3 className="text-xl font-semibold">
             Scan Results
           </h3>
 
-          {/* Wattage Result */}
           {result.wattage_candidates?.length > 0 ? (
             <div className="rounded-xl border border-green-500/40 bg-green-500/10 p-4">
               <p className="text-sm text-green-600">
@@ -562,7 +543,6 @@ function WattageScanner({ darkMode = true }) {
             </p>
           )}
 
-          {/* Extracted Appliance Details */}
           {applianceDetails.length > 0 && (
             <div
               className={`rounded-xl border p-4 ${
@@ -592,7 +572,6 @@ function WattageScanner({ darkMode = true }) {
             </div>
           )}
 
-          {/* Confirm Appliance Details */}
           {result.wattage_candidates?.length > 0 && (
             <div className="space-y-4">
               <h4 className="font-semibold">
@@ -671,7 +650,6 @@ function WattageScanner({ darkMode = true }) {
                 {saving ? 'Saving...' : 'Confirm & Save Appliance'}
               </button>
 
-              {/* Saved Appliance Details */}
               {savedAppliance && (
                 <div className="space-y-3 rounded-xl border border-green-500 bg-green-500/10 p-5">
                   <h3 className="flex items-center gap-2 text-lg font-bold text-green-500">

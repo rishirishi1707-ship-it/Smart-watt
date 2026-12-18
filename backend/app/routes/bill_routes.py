@@ -2,19 +2,38 @@
 from datetime import date
 from decimal import Decimal
 
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, g
 
 from extensions import db
 from app.models.bill import Bill
 from app.models.meter import Meter
 from app.models.meter_reading import MeterReading
 from app.models.tariff_plan import TariffPlan, TariffSlab
+from app.utils.auth import token_required
+
 
 bill_bp = Blueprint("bill_bp", __name__, url_prefix="/api/bills")
 
 
+# --------------------------------------------------
+# HELPER: GET METER BELONGING TO LOGGED-IN USER
+# --------------------------------------------------
+
+def get_user_meter(meter_id):
+    return Meter.query.filter_by(
+        id=meter_id,
+        user_id=g.current_user.id
+    ).first()
+
+
+# --------------------------------------------------
+# 1. CALCULATE ELECTRICITY BILL
+# --------------------------------------------------
+
 @bill_bp.route("/calculate", methods=["POST"])
+@token_required
 def calculate_bill():
+
     data = request.get_json(silent=True) or {}
 
     meter_id = data.get("meter_id")
@@ -43,7 +62,8 @@ def calculate_bill():
             "message": "Invalid meter ID, month or year"
         }), 400
 
-    meter = db.session.get(Meter, meter_id)
+    # Verify meter ownership.
+    meter = get_user_meter(meter_id)
 
     if not meter:
         return jsonify({
@@ -71,13 +91,19 @@ def calculate_bill():
         if billing_month == 12:
             next_month = date(billing_year + 1, 1, 1)
         else:
-            next_month = date(billing_year, billing_month + 1, 1)
+            next_month = date(
+                billing_year,
+                billing_month + 1,
+                1
+            )
+
     except ValueError:
         return jsonify({
             "status": "error",
             "message": "Invalid billing period"
         }), 400
 
+    # Find opening reading.
     opening_reading = (
         MeterReading.query
         .filter(
@@ -100,6 +126,7 @@ def calculate_bill():
             )
         }), 400
 
+    # Find closing reading.
     closing_reading = (
         MeterReading.query
         .filter(
@@ -142,6 +169,7 @@ def calculate_bill():
             )
         }), 400
 
+    # Retrieve tariff slabs.
     slabs = (
         TariffSlab.query
         .filter_by(tariff_plan_id=tariff.id)
@@ -155,11 +183,13 @@ def calculate_bill():
             "message": "No tariff slabs configured"
         }), 400
 
+    # Calculate slab-wise bill.
     remaining_units = consumed_units
     estimated_amount = Decimal("0.00")
     breakdown = []
 
     for slab in slabs:
+
         if remaining_units <= 0:
             break
 
@@ -199,8 +229,11 @@ def calculate_bill():
             "message": "Tariff slabs do not cover all consumed units"
         }), 400
 
-    estimated_amount = estimated_amount.quantize(Decimal("0.01"))
+    estimated_amount = estimated_amount.quantize(
+        Decimal("0.01")
+    )
 
+    # Find existing bill or create a new one.
     bill = Bill.query.filter_by(
         meter_id=meter_id,
         billing_month=billing_month,
@@ -211,6 +244,7 @@ def calculate_bill():
         bill.consumed_units = consumed_units
         bill.estimated_amount = estimated_amount
         bill.status = "estimated"
+
     else:
         bill = Bill(
             meter_id=meter_id,
@@ -220,10 +254,12 @@ def calculate_bill():
             estimated_amount=estimated_amount,
             status="estimated"
         )
+
         db.session.add(bill)
 
     try:
         db.session.commit()
+
     except Exception:
         db.session.rollback()
 
@@ -254,12 +290,25 @@ def calculate_bill():
     }), 200
 
 
-# NEW: Read-only bill details endpoint
+# --------------------------------------------------
+# 2. GET INDIVIDUAL BILL DETAILS
+# READ-ONLY ENDPOINT
+# --------------------------------------------------
+
 @bill_bp.route("/<int:bill_id>/details", methods=["GET"])
+@token_required
 def get_bill_details(bill_id):
 
-    # Find the saved bill
-    bill = db.session.get(Bill, bill_id)
+    # Retrieve bill only if its meter belongs to this user.
+    bill = (
+        Bill.query
+        .join(Meter, Bill.meter_id == Meter.id)
+        .filter(
+            Bill.id == bill_id,
+            Meter.user_id == g.current_user.id
+        )
+        .first()
+    )
 
     if not bill:
         return jsonify({
@@ -289,7 +338,11 @@ def get_bill_details(bill_id):
             "message": "Tariff plan not found"
         }), 404
 
-    month_start = date(bill.billing_year, bill.billing_month, 1)
+    month_start = date(
+        bill.billing_year,
+        bill.billing_month,
+        1
+    )
 
     try:
         if bill.billing_month == 12:
@@ -300,13 +353,14 @@ def get_bill_details(bill_id):
                 bill.billing_month + 1,
                 1
             )
+
     except ValueError:
         return jsonify({
             "status": "error",
             "message": "Invalid billing period"
         }), 400
 
-    # Retrieve the readings used by the current calculation logic.
+    # Retrieve opening reading.
     opening_reading = (
         MeterReading.query
         .filter(
@@ -320,6 +374,7 @@ def get_bill_details(bill_id):
         .first()
     )
 
+    # Retrieve closing reading.
     closing_reading = (
         MeterReading.query
         .filter(
@@ -356,7 +411,7 @@ def get_bill_details(bill_id):
             "message": "Invalid meter reading values"
         }), 400
 
-    # Reconstruct the tariff breakdown without saving or updating anything.
+    # Reconstruct tariff breakdown without modifying the bill.
     slabs = (
         TariffSlab.query
         .filter_by(tariff_plan_id=tariff.id)
@@ -374,6 +429,7 @@ def get_bill_details(bill_id):
     breakdown = []
 
     for slab in slabs:
+
         if remaining_units <= 0:
             break
 
@@ -411,9 +467,9 @@ def get_bill_details(bill_id):
             "message": "Current tariff slabs do not cover all consumed units"
         }), 400
 
-    # Compare current source data with the values saved in the bill.
     readings_match_saved_bill = (
-        current_consumed_units == Decimal(str(bill.consumed_units))
+        current_consumed_units ==
+        Decimal(str(bill.consumed_units))
     )
 
     return jsonify({
@@ -439,27 +495,32 @@ def get_bill_details(bill_id):
     }), 200
 
 
+# --------------------------------------------------
+# 3. GET BILLS FOR LOGGED-IN USER
+# --------------------------------------------------
+
 @bill_bp.route("/", methods=["GET"])
+@token_required
 def get_bills():
 
-    meter_id = request.args.get("meter_id")
+    meter_id = request.args.get("meter_id", type=int)
 
-    query = Bill.query
+    # Only retrieve bills belonging to this account.
+    query = (
+        Bill.query
+        .join(Meter, Bill.meter_id == Meter.id)
+        .filter(Meter.user_id == g.current_user.id)
+    )
 
-    if meter_id:
-        try:
-            meter_id = int(meter_id)
+    if request.args.get("meter_id") is not None:
 
-            if meter_id <= 0:
-                raise ValueError()
-
-        except ValueError:
+        if not meter_id or meter_id <= 0:
             return jsonify({
                 "status": "error",
                 "message": "Invalid meter ID"
             }), 400
 
-        query = query.filter_by(meter_id=meter_id)
+        query = query.filter(Bill.meter_id == meter_id)
 
     bills = query.order_by(
         Bill.billing_year.desc(),

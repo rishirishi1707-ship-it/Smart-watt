@@ -1,5 +1,6 @@
+
 import { useEffect, useState } from 'react'
-import { apiUrl } from '../api'
+import { apiFetch } from '../api'
 
 import {
   Receipt,
@@ -30,7 +31,6 @@ function BillHistory({ darkMode = true }) {
   const [message, setMessage] = useState('')
   const [selectedBillDetails, setSelectedBillDetails] = useState(null)
 
-  // Automatically detected meter readings
   const [meterReadings, setMeterReadings] = useState([])
   const [previewLoading, setPreviewLoading] = useState(false)
   const [previewError, setPreviewError] = useState('')
@@ -58,7 +58,7 @@ function BillHistory({ darkMode = true }) {
     : 'bg-white text-gray-900'
 
   const fetchMeters = async () => {
-    const response = await fetch(apiUrl('/api/meters?user_id=1'))
+    const response = await apiFetch('/api/meters')
     const data = await response.json()
 
     if (!response.ok) {
@@ -81,7 +81,7 @@ function BillHistory({ darkMode = true }) {
       return
     }
 
-    const response = await fetch(apiUrl(`/api/bills/?meter_id=${meterId}`))
+    const response = await apiFetch(`/api/bills/?meter_id=${meterId}`)
     const data = await response.json()
 
     if (!response.ok) {
@@ -91,7 +91,6 @@ function BillHistory({ darkMode = true }) {
     setBills(data.bills || [])
   }
 
-  // Load meter readings for the selected billing month
   const fetchMeterReadings = async (meterId) => {
     if (!meterId) {
       setMeterReadings([])
@@ -102,8 +101,8 @@ function BillHistory({ darkMode = true }) {
       setPreviewLoading(true)
       setPreviewError('')
 
-      const response = await fetch(
-        apiUrl(`/api/meters/${meterId}/readings`)
+      const response = await apiFetch(
+        `/api/meters/${meterId}/readings`
       )
 
       const data = await response.json()
@@ -151,7 +150,6 @@ function BillHistory({ darkMode = true }) {
     loadData()
   }, [])
 
-  // Refresh readings whenever the meter or billing period changes
   useEffect(() => {
     if (selectedMeter) {
       fetchMeterReadings(selectedMeter)
@@ -160,7 +158,6 @@ function BillHistory({ darkMode = true }) {
     }
   }, [selectedMeter])
 
-  // Determine opening and closing readings automatically
   const getReadingPreview = () => {
     if (!meterReadings.length) {
       return {
@@ -265,7 +262,6 @@ function BillHistory({ darkMode = true }) {
     }
   }
 
-  // Calculate and save a monthly bill
   const calculateBill = async () => {
     if (!selectedMeter) {
       setError('Please select a meter first.')
@@ -308,7 +304,7 @@ function BillHistory({ darkMode = true }) {
       setMessage('')
       setSelectedBillDetails(null)
 
-      const response = await fetch(apiUrl('/api/bills/calculate'), {
+      const response = await apiFetch('/api/bills/calculate', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -337,15 +333,14 @@ function BillHistory({ darkMode = true }) {
     }
   }
 
-  // Read saved bill details without recalculating
   const viewBillDetails = async (bill) => {
     try {
       setViewingBillId(bill.id)
       setError('')
       setSelectedBillDetails(null)
 
-      const response = await fetch(
-        apiUrl(`/api/bills/${bill.id}/details`)
+      const response = await apiFetch(
+        `/api/bills/${bill.id}/details`
       )
 
       const data = await response.json()
@@ -412,7 +407,6 @@ function BillHistory({ darkMode = true }) {
   return (
     <div className="space-y-6">
 
-      {/* Page Heading */}
       <div>
         <h2 className="text-2xl font-bold">
           Bill Management
@@ -423,7 +417,6 @@ function BillHistory({ darkMode = true }) {
         </p>
       </div>
 
-      {/* Error Message */}
       {error && (
         <div className="flex gap-2 rounded-xl bg-red-100 p-4 text-red-700 dark:bg-red-900/30 dark:text-red-300">
           <AlertCircle size={20} />
@@ -431,7 +424,6 @@ function BillHistory({ darkMode = true }) {
         </div>
       )}
 
-      {/* Success Message */}
       {message && (
         <div className="flex items-center gap-2 rounded-xl bg-green-100 p-4 text-green-700 dark:bg-green-900/30 dark:text-green-300">
           <CheckCircle size={20} />
@@ -439,7 +431,6 @@ function BillHistory({ darkMode = true }) {
         </div>
       )}
 
-      {/* Summary Cards */}
       <div className="grid gap-4 md:grid-cols-3">
 
         <div className={card}>
@@ -477,7 +468,6 @@ function BillHistory({ darkMode = true }) {
 
       </div>
 
-      {/* Calculate Monthly Bill */}
       <div className={card}>
         <h3 className="mb-2 text-lg font-semibold">
           Calculate Monthly Bill
@@ -561,7 +551,6 @@ function BillHistory({ darkMode = true }) {
 
         </div>
 
-        {/* Automatic Reading Preview */}
         <div className="mt-5">
 
           <h4 className="mb-3 flex items-center gap-2 font-semibold">
@@ -689,7 +678,6 @@ function BillHistory({ darkMode = true }) {
         </button>
       </div>
 
-      {/* Bill History */}
       <div className={card}>
 
         <div className="mb-5 flex items-center gap-2">
@@ -780,7 +768,6 @@ function BillHistory({ darkMode = true }) {
 
       </div>
 
-      {/* Bill Details Modal */}
       {selectedBillDetails && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
 
@@ -792,7 +779,6 @@ function BillHistory({ darkMode = true }) {
             }`}
           >
 
-            {/* Modal Header */}
             <div className="mb-6 flex items-center justify-between">
 
               <div>
@@ -820,7 +806,6 @@ function BillHistory({ darkMode = true }) {
 
             </div>
 
-            {/* Total Amount */}
             <div className="mb-6 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 p-5 text-white">
 
               <p className="text-sm text-blue-100">
@@ -837,7 +822,6 @@ function BillHistory({ darkMode = true }) {
 
             </div>
 
-            {/* Meter Readings */}
             <div className="mb-6">
 
               <h4 className="mb-3 flex items-center gap-2 font-semibold">
@@ -909,7 +893,6 @@ function BillHistory({ darkMode = true }) {
 
             </div>
 
-            {/* Tariff Breakdown */}
             <div className="mb-6">
 
               <h4 className="mb-3 flex items-center gap-2 font-semibold">
@@ -967,7 +950,6 @@ function BillHistory({ darkMode = true }) {
 
             </div>
 
-            {/* Final Amount */}
             <div className={`rounded-xl border p-4 ${
               darkMode
                 ? 'border-slate-700 bg-slate-800'

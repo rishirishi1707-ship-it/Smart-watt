@@ -1,4 +1,6 @@
+
 import { useEffect, useState } from 'react'
+import { apiFetch } from '../api'
 
 function AppliancesList() {
   const [appliances, setAppliances] = useState([])
@@ -10,7 +12,7 @@ function AppliancesList() {
     setError('')
 
     try {
-      const response = await fetch('/api/appliances?user_id=1')
+      const response = await apiFetch('/api/appliances')
       const data = await response.json()
 
       if (!response.ok) {
