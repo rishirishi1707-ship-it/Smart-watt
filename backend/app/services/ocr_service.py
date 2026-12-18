@@ -2,11 +2,12 @@
 import os
 import re
 import shutil
+import time
 from collections import defaultdict
 from pathlib import Path
 
 import pytesseract
-from PIL import Image, ImageOps, ImageEnhance
+from PIL import Image, ImageOps
 
 
 # --------------------------------------------------
@@ -30,7 +31,16 @@ if _tesseract_cmd:
 
 
 # --------------------------------------------------
-# Wattage extraction
+# OCR configuration
+# --------------------------------------------------
+
+MAX_IMAGE_DIMENSION = 1000
+OCR_TIMEOUT = 8
+OCR_PAGE_MODE = 6
+
+
+# --------------------------------------------------
+# Wattage extraction patterns
 # --------------------------------------------------
 
 WATTAGE_PATTERN = re.compile(
@@ -55,6 +65,10 @@ EXCLUDED_LABEL_PATTERN = re.compile(
 )
 
 
+# --------------------------------------------------
+# Wattage extraction
+# --------------------------------------------------
+
 def extract_wattage_candidates(ocr_results):
 
     candidates = []
@@ -62,7 +76,11 @@ def extract_wattage_candidates(ocr_results):
     for result in ocr_results:
 
         text = str(result[1]).strip()
-        confidence = float(result[2])
+
+        try:
+            confidence = float(result[2])
+        except (ValueError, TypeError):
+            continue
 
         if not text:
             continue
@@ -71,7 +89,9 @@ def extract_wattage_candidates(ocr_results):
             if not POWER_LABEL_PATTERN.search(text):
                 continue
 
-        matches = list(WATTAGE_PATTERN.finditer(text))
+        matches = list(
+            WATTAGE_PATTERN.finditer(text)
+        )
 
         for match in matches:
 
@@ -109,11 +129,13 @@ def extract_wattage_candidates(ocr_results):
                 "label_match": label_found
             }
 
-            if not any(
+            duplicate = any(
                 existing["wattage"] == candidate["wattage"]
                 and existing["source_text"] == candidate["source_text"]
                 for existing in candidates
-            ):
+            )
+
+            if not duplicate:
                 candidates.append(candidate)
 
     candidates.sort(
@@ -128,59 +150,75 @@ def extract_wattage_candidates(ocr_results):
 
 
 # --------------------------------------------------
-# Lightweight image preprocessing
+# Image preprocessing
 # --------------------------------------------------
 
 def prepare_ocr_image(image):
 
+    # Correct image orientation.
     image = ImageOps.exif_transpose(image)
+
+    # Convert to RGB.
     image = image.convert("RGB")
 
-    # Reduced from 1600 to improve server performance.
-    max_dimension = 1200
+    # Preserve the previous working image size.
+    max_dimension = MAX_IMAGE_DIMENSION
 
     if max(image.size) > max_dimension:
+
         image.thumbnail(
             (max_dimension, max_dimension),
             Image.Resampling.LANCZOS
         )
 
-    elif max(image.size) < 1000:
-
-        new_size = (
-            int(image.width * 1.5),
-            int(image.height * 1.5)
-        )
-
-        image = image.resize(
-            new_size,
-            Image.Resampling.LANCZOS
-        )
-
+    # Convert to grayscale.
     image = ImageOps.grayscale(image)
+
+    # Improve contrast.
     image = ImageOps.autocontrast(image)
 
     return image
 
 
 # --------------------------------------------------
-# OCR processing
+# Tesseract OCR processing
 # --------------------------------------------------
 
-def read_ocr_data(image, page_mode, timeout=8):
+def read_ocr_data(
+    image,
+    page_mode=OCR_PAGE_MODE,
+    timeout=OCR_TIMEOUT
+):
 
     config = (
         f"--oem 1 --psm {page_mode} "
         "-c preserve_interword_spaces=1"
     )
 
-    return pytesseract.image_to_data(
-        image,
-        output_type=pytesseract.Output.DICT,
-        config=config,
-        timeout=timeout
-    )
+    try:
 
+        return pytesseract.image_to_data(
+            image,
+            output_type=pytesseract.Output.DICT,
+            config=config,
+            timeout=timeout
+        )
+
+    except RuntimeError as error:
+
+        if "timeout" in str(error).lower():
+
+            raise RuntimeError(
+                "OCR processing timed out. "
+                "Please try again with a clearer image."
+            ) from error
+
+        raise
+
+
+# --------------------------------------------------
+# Process OCR results
+# --------------------------------------------------
 
 def process_ocr_data(ocr_data):
 
@@ -233,6 +271,9 @@ def process_ocr_data(ocr_data):
 
         line_text = " ".join(line["words"])
 
+        if not line["confidences"]:
+            continue
+
         average_confidence = (
             sum(line["confidences"])
             / len(line["confidences"])
@@ -273,21 +314,78 @@ def process_ocr_data(ocr_data):
 
 def scan_appliance_label(image_array):
 
-    if not _tesseract_cmd and not shutil.which("tesseract"):
+    total_start = time.perf_counter()
+
+    # Check Tesseract availability.
+    if (
+        not _tesseract_cmd
+        and not shutil.which("tesseract")
+    ):
         raise RuntimeError(
-            "Tesseract OCR is not installed or configured."
+            "Tesseract OCR is not installed "
+            "or configured."
         )
 
+    # Convert uploaded image to PIL.
     image = Image.fromarray(image_array)
+
+    # ----------------------------------------------
+    # Step 1: Image preprocessing
+    # ----------------------------------------------
+
+    prep_start = time.perf_counter()
 
     prepared_image = prepare_ocr_image(image)
 
-    # First attempt: standard appliance label recognition.
-    ocr_data = read_ocr_data(
-        prepared_image,
-        6,
-        timeout=8
+    prep_time = (
+        time.perf_counter() - prep_start
     )
+
+    print(
+        f"OCR preprocessing: {prep_time:.2f} seconds",
+        flush=True
+    )
+
+    print(
+        f"OCR image size: {prepared_image.size}",
+        flush=True
+    )
+
+    # ----------------------------------------------
+    # Step 2: Tesseract OCR
+    # ----------------------------------------------
+
+    ocr_start = time.perf_counter()
+
+    try:
+
+        ocr_data = read_ocr_data(
+            prepared_image,
+            page_mode=OCR_PAGE_MODE,
+            timeout=OCR_TIMEOUT
+        )
+
+    except RuntimeError:
+
+        print(
+            "OCR processing failed or timed out.",
+            flush=True
+        )
+
+        raise
+
+    ocr_time = (
+        time.perf_counter() - ocr_start
+    )
+
+    print(
+        f"Tesseract processing: {ocr_time:.2f} seconds",
+        flush=True
+    )
+
+    # ----------------------------------------------
+    # Step 3: Process extracted text
+    # ----------------------------------------------
 
     (
         extracted_text,
@@ -295,42 +393,43 @@ def scan_appliance_label(image_array):
         overall_confidence
     ) = process_ocr_data(ocr_data)
 
+    # ----------------------------------------------
+    # Step 4: Extract wattage candidates
+    # ----------------------------------------------
+
     candidates = extract_wattage_candidates(
         ocr_results
     )
 
-    # Targeted fallback: retry only if wattage is missing.
-    if not candidates:
+    # ----------------------------------------------
+    # Step 5: Processing statistics
+    # ----------------------------------------------
 
-        enhanced_image = ImageEnhance.Contrast(
-            prepared_image
-        ).enhance(1.5)
+    total_time = (
+        time.perf_counter() - total_start
+    )
 
-        fallback_data = read_ocr_data(
-            enhanced_image,
-            11,
-            timeout=5
-        )
+    print(
+        f"Overall OCR confidence: "
+        f"{overall_confidence:.3f}",
+        flush=True
+    )
 
-        (
-            fallback_lines,
-            fallback_results,
-            fallback_confidence
-        ) = process_ocr_data(fallback_data)
+    print(
+        f"Wattage candidates found: "
+        f"{len(candidates)}",
+        flush=True
+    )
 
-        fallback_candidates = extract_wattage_candidates(
-            fallback_results
-        )
+    print(
+        f"Total OCR processing: "
+        f"{total_time:.2f} seconds",
+        flush=True
+    )
 
-        if fallback_candidates:
-            candidates = fallback_candidates
-
-        if (
-            fallback_candidates
-            or len(fallback_lines) > len(extracted_text)
-        ):
-            extracted_text = fallback_lines
-            overall_confidence = fallback_confidence
+    # ----------------------------------------------
+    # Step 6: Return results
+    # ----------------------------------------------
 
     return {
         "extracted_text": extracted_text,
