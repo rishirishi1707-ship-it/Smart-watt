@@ -35,7 +35,7 @@ if _tesseract_cmd:
 # --------------------------------------------------
 
 MAX_IMAGE_DIMENSION = 1000
-OCR_TIMEOUT = 8
+OCR_TIMEOUT = 20
 OCR_PAGE_MODE = 6
 
 
