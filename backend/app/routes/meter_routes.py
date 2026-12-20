@@ -9,10 +9,34 @@ from werkzeug.security import generate_password_hash
 
 from extensions import db
 from app.models import User, Meter, MeterReading
+from app.models.tariff_plan import TariffPlan
 from app.utils.auth import create_access_token, token_required
 
 
 meter_bp = Blueprint("meter_api", __name__)
+
+
+# --------------------------------------------------
+# HELPER: VALIDATE TARIFF PLAN
+# --------------------------------------------------
+
+def get_active_tariff(tariff_plan_id):
+
+    if isinstance(tariff_plan_id, bool):
+        return None
+
+    try:
+        tariff_plan_id = int(tariff_plan_id)
+    except (ValueError, TypeError):
+        return None
+
+    if tariff_plan_id <= 0:
+        return None
+
+    return TariffPlan.query.filter_by(
+        id=tariff_plan_id,
+        is_active=True
+    ).first()
 
 
 # --------------------------------------------------
@@ -98,6 +122,7 @@ def create_user():
 
 # --------------------------------------------------
 # 2. CREATE METER FOR LOGGED-IN USER
+# TARIFF PLAN IS OPTIONAL
 # --------------------------------------------------
 
 @meter_bp.route("/api/meters", methods=["POST"])
@@ -140,11 +165,25 @@ def create_meter():
                 "error": "Meter number already exists"
             }), 409
 
+    # Validate optional tariff selection.
+    tariff_plan_id = data.get("tariff_plan_id")
+    tariff = None
+
+    if tariff_plan_id is not None:
+
+        tariff = get_active_tariff(tariff_plan_id)
+
+        if not tariff:
+            return jsonify({
+                "error": "Selected tariff plan does not exist or is inactive"
+            }), 400
+
     # Never trust a user_id supplied by the frontend.
     meter = Meter(
         user_id=g.current_user.id,
         meter_number=meter_number,
-        meter_name=meter_name
+        meter_name=meter_name,
+        tariff_plan_id=tariff.id if tariff else None
     )
 
     try:
@@ -155,7 +194,11 @@ def create_meter():
             "message": "Meter created successfully",
             "meter_id": meter.id,
             "meter_name": meter.meter_name,
-            "meter_number": meter.meter_number
+            "meter_number": meter.meter_number,
+            "tariff_plan_id": meter.tariff_plan_id,
+            "tariff_plan_name": (
+                tariff.plan_name if tariff else None
+            )
         }), 201
 
     except IntegrityError:
@@ -174,8 +217,96 @@ def create_meter():
 
 
 # --------------------------------------------------
-# 3. ADD METER READING
-# Supports historical readings
+# 3. ASSIGN / CHANGE / REMOVE METER TARIFF
+# AUTHENTICATION AND OWNERSHIP REQUIRED
+# --------------------------------------------------
+
+@meter_bp.route(
+    "/api/meters/<int:meter_id>/tariff",
+    methods=["PUT"]
+)
+@token_required
+def update_meter_tariff(meter_id):
+
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict):
+        return jsonify({
+            "error": "A valid JSON object is required"
+        }), 400
+
+    if "tariff_plan_id" not in data:
+        return jsonify({
+            "error": "tariff_plan_id is required"
+        }), 400
+
+    # Verify meter ownership.
+    meter = Meter.query.filter_by(
+        id=meter_id,
+        user_id=g.current_user.id
+    ).first()
+
+    if not meter:
+        return jsonify({
+            "error": "Meter not found"
+        }), 404
+
+    tariff_plan_id = data.get("tariff_plan_id")
+
+    # Null explicitly removes the current tariff.
+    if tariff_plan_id is None:
+
+        meter.tariff_plan_id = None
+
+        try:
+            db.session.commit()
+
+            return jsonify({
+                "status": "success",
+                "message": "Tariff plan removed from meter",
+                "meter_id": meter.id,
+                "tariff_plan_id": None,
+                "tariff_plan_name": None
+            }), 200
+
+        except Exception:
+            db.session.rollback()
+
+            return jsonify({
+                "error": "Could not remove tariff plan"
+            }), 500
+
+    tariff = get_active_tariff(tariff_plan_id)
+
+    if not tariff:
+        return jsonify({
+            "error": "Selected tariff plan does not exist or is inactive"
+        }), 400
+
+    meter.tariff_plan_id = tariff.id
+
+    try:
+        db.session.commit()
+
+        return jsonify({
+            "status": "success",
+            "message": "Tariff plan assigned successfully",
+            "meter_id": meter.id,
+            "tariff_plan_id": tariff.id,
+            "tariff_plan_name": tariff.plan_name
+        }), 200
+
+    except Exception:
+        db.session.rollback()
+
+        return jsonify({
+            "error": "Could not assign tariff plan"
+        }), 500
+
+
+# --------------------------------------------------
+# 4. ADD METER READING
+# SUPPORTS HISTORICAL READINGS
 # --------------------------------------------------
 
 @meter_bp.route(
@@ -260,7 +391,6 @@ def add_reading(meter_id):
         .first()
     )
 
-    # New reading cannot be lower than previous reading.
     if previous and reading_value < previous.reading_value:
         return jsonify({
             "error": (
@@ -269,7 +399,6 @@ def add_reading(meter_id):
             )
         }), 400
 
-    # New reading cannot be higher than following reading.
     if following and reading_value > following.reading_value:
         return jsonify({
             "error": (
@@ -278,7 +407,6 @@ def add_reading(meter_id):
             )
         }), 400
 
-    # Calculate consumption.
     previous_value = (
         previous.reading_value if previous else None
     )
@@ -326,8 +454,8 @@ def add_reading(meter_id):
 
 
 # --------------------------------------------------
-# 4. GET METER READINGS
-# Chronological order
+# 5. GET METER READINGS
+# CHRONOLOGICAL ORDER
 # --------------------------------------------------
 
 @meter_bp.route(
@@ -337,7 +465,6 @@ def add_reading(meter_id):
 @token_required
 def get_readings(meter_id):
 
-    # Verify meter ownership.
     meter = Meter.query.filter_by(
         id=meter_id,
         user_id=g.current_user.id
@@ -386,33 +513,49 @@ def get_readings(meter_id):
 
 
 # --------------------------------------------------
-# 5. GET METERS FOR LOGGED-IN USER
+# 6. GET METERS FOR LOGGED-IN USER
+# INCLUDES ASSIGNED TARIFF INFORMATION
 # --------------------------------------------------
 
 @meter_bp.route("/api/meters", methods=["GET"])
 @token_required
 def get_meters():
 
-    # Ignore user_id query parameter.
-    # The signed token determines account ownership.
-    user_id = g.current_user.id
-
     meters = (
         Meter.query
-        .filter_by(user_id=user_id)
+        .filter_by(user_id=g.current_user.id)
         .order_by(Meter.id.asc())
         .all()
     )
 
+    result = []
+
+    for meter in meters:
+
+        tariff = (
+            db.session.get(
+                TariffPlan,
+                meter.tariff_plan_id
+            )
+            if meter.tariff_plan_id
+            else None
+        )
+
+        result.append({
+            "id": meter.id,
+            "meter_number": meter.meter_number,
+            "meter_name": meter.meter_name,
+            "tariff_plan_id": meter.tariff_plan_id,
+            "tariff_plan_name": (
+                tariff.plan_name if tariff else None
+            ),
+            "tariff_currency": (
+                tariff.currency if tariff else None
+            )
+        })
+
     return jsonify({
         "status": "success",
-        "total_meters": len(meters),
-        "meters": [
-            {
-                "id": meter.id,
-                "meter_number": meter.meter_number,
-                "meter_name": meter.meter_name
-            }
-            for meter in meters
-        ]
+        "total_meters": len(result),
+        "meters": result
     }), 200
