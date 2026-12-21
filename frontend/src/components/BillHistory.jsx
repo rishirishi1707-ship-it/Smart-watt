@@ -5,7 +5,7 @@ import { apiFetch } from '../api'
 import {
   Receipt,
   RefreshCw,
-  IndianRupee,
+  Coins,
   Zap,
   CalendarDays,
   AlertCircle,
@@ -57,12 +57,47 @@ function BillHistory({ darkMode = true }) {
     ? 'bg-slate-800 text-white'
     : 'bg-white text-gray-900'
 
+  // Use the currency saved with the bill's tariff snapshot.
+  // Older bills without a saved currency fall back to INR.
+  const getCurrency = (currency) => {
+    const code = String(currency || 'INR').toUpperCase()
+
+    return /^[A-Z]{3}$/.test(code) ? code : 'INR'
+  }
+
+  const formatAmount = (amount, currency = 'INR') => {
+    const currencyCode = getCurrency(currency)
+
+    try {
+      return new Intl.NumberFormat('en-IN', {
+        style: 'currency',
+        currency: currencyCode,
+        maximumFractionDigits: 2,
+      }).format(Number(amount || 0))
+    } catch {
+      return `${currencyCode} ${Number(amount || 0).toFixed(2)}`
+    }
+  }
+
+  const formatDate = (dateValue) => {
+    if (!dateValue) return '—'
+
+    return new Date(`${dateValue}T00:00:00`).toLocaleDateString(
+      'en-IN',
+      {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      }
+    )
+  }
+
   const fetchMeters = async () => {
     const response = await apiFetch('/api/meters')
     const data = await response.json()
 
     if (!response.ok) {
-      throw new Error(data.message || 'Unable to load meters')
+      throw new Error(data.message || data.error || 'Unable to load meters')
     }
 
     const meterList = data.meters || []
@@ -85,7 +120,7 @@ function BillHistory({ darkMode = true }) {
     const data = await response.json()
 
     if (!response.ok) {
-      throw new Error(data.message || 'Unable to load bills')
+      throw new Error(data.message || data.error || 'Unable to load bills')
     }
 
     setBills(data.bills || [])
@@ -109,7 +144,7 @@ function BillHistory({ darkMode = true }) {
 
       if (!response.ok) {
         throw new Error(
-          data.message || 'Unable to load meter readings'
+          data.message || data.error || 'Unable to load meter readings'
         )
       }
 
@@ -319,7 +354,7 @@ function BillHistory({ darkMode = true }) {
       const data = await response.json()
 
       if (!response.ok || data.status !== 'success') {
-        throw new Error(data.message || 'Bill calculation failed')
+        throw new Error(data.message || data.error || 'Bill calculation failed')
       }
 
       setMessage('Bill calculated successfully!')
@@ -347,7 +382,7 @@ function BillHistory({ darkMode = true }) {
 
       if (!response.ok || data.status !== 'success') {
         throw new Error(
-          data.message || 'Unable to load bill details'
+          data.message || data.error || 'Unable to load bill details'
         )
       }
 
@@ -369,31 +404,22 @@ function BillHistory({ darkMode = true }) {
     0
   )
 
+  // Only add amounts when all bills use the same currency.
+  const billCurrencies = [
+    ...new Set(
+      bills.map((bill) => getCurrency(bill.currency))
+    ),
+  ]
+
+  const hasMultipleCurrencies = billCurrencies.length > 1
+
   const totalAmount = bills.reduce(
     (total, bill) =>
       total + Number(bill.estimated_amount || 0),
     0
   )
 
-  const formatAmount = (amount) =>
-    new Intl.NumberFormat('en-IN', {
-      style: 'currency',
-      currency: 'INR',
-      maximumFractionDigits: 2,
-    }).format(Number(amount || 0))
-
-  const formatDate = (dateValue) => {
-    if (!dateValue) return '—'
-
-    return new Date(`${dateValue}T00:00:00`).toLocaleDateString(
-      'en-IN',
-      {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-      }
-    )
-  }
+  const totalAmountCurrency = billCurrencies[0] || 'INR'
 
   if (loading) {
     return (
@@ -458,12 +484,20 @@ function BillHistory({ darkMode = true }) {
         <div className={card}>
           <div className="flex items-center justify-between">
             <p className={muted}>Total Estimated Amount</p>
-            <IndianRupee className="text-green-500" />
+            <Coins className="text-green-500" />
           </div>
 
           <h3 className="mt-3 text-2xl font-bold">
-            {formatAmount(totalAmount)}
+            {hasMultipleCurrencies
+              ? 'Multiple currencies'
+              : formatAmount(totalAmount, totalAmountCurrency)}
           </h3>
+
+          {hasMultipleCurrencies && (
+            <p className={`mt-2 ${muted}`}>
+              Bills use different currencies. Amounts are not combined.
+            </p>
+          )}
         </div>
 
       </div>
@@ -490,6 +524,10 @@ function BillHistory({ darkMode = true }) {
               className={fieldClass}
               disabled={meters.length === 0}
             >
+              {meters.length === 0 && (
+                <option value="">No meters available</option>
+              )}
+
               {meters.map((meter) => (
                 <option
                   key={meter.id}
@@ -732,7 +770,10 @@ function BillHistory({ darkMode = true }) {
                     </td>
 
                     <td className="px-3 py-4 font-semibold">
-                      {formatAmount(bill.estimated_amount)}
+                      {formatAmount(
+                        bill.estimated_amount,
+                        bill.currency
+                      )}
                     </td>
 
                     <td className="px-3 py-4">
@@ -787,7 +828,7 @@ function BillHistory({ darkMode = true }) {
                 </h3>
 
                 <p className={muted}>
-                  {months[selectedBillDetails.billing_month - 1]}{' '}
+                  {months[Number(selectedBillDetails.billing_month) - 1]}{' '}
                   {selectedBillDetails.billing_year}
                 </p>
               </div>
@@ -813,7 +854,10 @@ function BillHistory({ darkMode = true }) {
               </p>
 
               <h2 className="mt-2 text-3xl font-bold">
-                {formatAmount(selectedBillDetails.estimated_amount)}
+                {formatAmount(
+                  selectedBillDetails.estimated_amount,
+                  selectedBillDetails.currency
+                )}
               </h2>
 
               <p className="mt-2 text-sm text-blue-100">
@@ -839,7 +883,9 @@ function BillHistory({ darkMode = true }) {
                   <p className={muted}>Opening Reading</p>
 
                   <p className="mt-2 text-xl font-bold">
-                    {Number(selectedBillDetails.opening_reading).toLocaleString('en-IN')} kWh
+                    {selectedBillDetails.opening_reading != null
+                      ? `${Number(selectedBillDetails.opening_reading).toLocaleString('en-IN')} kWh`
+                      : 'Not available'}
                   </p>
 
                   <p className={`mt-1 ${muted}`}>
@@ -855,7 +901,9 @@ function BillHistory({ darkMode = true }) {
                   <p className={muted}>Closing Reading</p>
 
                   <p className="mt-2 text-xl font-bold">
-                    {Number(selectedBillDetails.closing_reading).toLocaleString('en-IN')} kWh
+                    {selectedBillDetails.closing_reading != null
+                      ? `${Number(selectedBillDetails.closing_reading).toLocaleString('en-IN')} kWh`
+                      : 'Not available'}
                   </p>
 
                   <p className={`mt-1 ${muted}`}>
@@ -885,8 +933,8 @@ function BillHistory({ darkMode = true }) {
                   <span>
                     Current meter readings differ from the readings used
                     when this bill was saved. The saved bill amount is
-                    displayed, but the tariff breakdown is reconstructed
-                    from current data.
+                    displayed. Its tariff breakdown remains based on the
+                    saved tariff snapshot when one is available.
                   </span>
                 </div>
               )}
@@ -935,14 +983,31 @@ function BillHistory({ darkMode = true }) {
                         </td>
 
                         <td className="px-2 py-3">
-                          {formatAmount(item.rate_per_unit)}
+                          {formatAmount(
+                            item.rate_per_unit,
+                            selectedBillDetails.currency
+                          )}
                         </td>
 
                         <td className="px-2 py-3 font-semibold">
-                          {formatAmount(item.amount)}
+                          {formatAmount(
+                            item.amount,
+                            selectedBillDetails.currency
+                          )}
                         </td>
                       </tr>
                     ))}
+
+                    {(selectedBillDetails.breakdown || []).length === 0 && (
+                      <tr>
+                        <td
+                          colSpan="4"
+                          className={`px-2 py-4 text-center ${muted}`}
+                        >
+                          No tariff breakdown available.
+                        </td>
+                      </tr>
+                    )}
                   </tbody>
 
                 </table>
@@ -955,13 +1020,15 @@ function BillHistory({ darkMode = true }) {
                 ? 'border-slate-700 bg-slate-800'
                 : 'border-gray-200 bg-gray-50'
             }`}>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-3">
                 <span className={muted}>
                   Tariff Plan
                 </span>
 
-                <span className="font-medium">
-                  {selectedBillDetails.tariff_plan}
+                <span className="text-right font-medium">
+                  {selectedBillDetails.tariff_plan_name ||
+                    selectedBillDetails.tariff_plan ||
+                    'Unavailable'}
                 </span>
               </div>
 
@@ -971,13 +1038,17 @@ function BillHistory({ darkMode = true }) {
                 </span>
 
                 <span className="text-2xl font-bold text-emerald-500">
-                  {formatAmount(selectedBillDetails.estimated_amount)}
+                  {formatAmount(
+                    selectedBillDetails.estimated_amount,
+                    selectedBillDetails.currency
+                  )}
                 </span>
               </div>
 
               <p className={`mt-3 text-xs ${muted}`}>
-                This is an estimated electricity bill based on the configured tariff plan.
-                It may differ from your actual electricity provider bill.
+                {selectedBillDetails.has_tariff_snapshot
+                  ? 'This bill uses the tariff information saved when it was calculated. Later tariff changes will not alter this historical bill.'
+                  : 'This is a legacy bill without a saved tariff snapshot. Its breakdown may be reconstructed using the currently assigned tariff plan.'}
               </p>
             </div>
 

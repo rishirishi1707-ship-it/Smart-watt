@@ -5,6 +5,15 @@ from extensions import db
 class Bill(db.Model):
     __tablename__ = "bills"
 
+    __table_args__ = (
+        db.UniqueConstraint(
+            "meter_id",
+            "billing_month",
+            "billing_year",
+            name="uq_bill_meter_billing_period"
+        ),
+    )
+
     id = db.Column(db.Integer, primary_key=True)
 
     meter_id = db.Column(

@@ -1,5 +1,8 @@
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || ''
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL ||
+  'https://smart-watt-backend.onrender.com'
+).replace(/\/+$/, '')
 
 const TOKEN_KEY = 'smart-watt-token'
 const USER_KEY = 'smart-watt-user'
@@ -29,6 +32,22 @@ export function getAuthUser() {
 export function clearAuthSession() {
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem(USER_KEY)
+}
+
+export async function readApiResponse(response) {
+  const responseText = await response.text()
+
+  if (!responseText) {
+    return {}
+  }
+
+  try {
+    return JSON.parse(responseText)
+  } catch {
+    throw new Error(
+      `Server returned an invalid response (HTTP ${response.status}). Please check the backend connection.`
+    )
+  }
 }
 
 export async function apiFetch(path, options = {}) {

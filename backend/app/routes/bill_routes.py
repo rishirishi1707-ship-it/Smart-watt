@@ -3,6 +3,7 @@ from datetime import date
 from decimal import Decimal
 
 from flask import Blueprint, request, jsonify, g
+from sqlalchemy.exc import IntegrityError
 
 from extensions import db
 from app.models.bill import Bill
@@ -354,8 +355,32 @@ def calculate_bill():
     bill.tariff_currency = tariff.currency or "INR"
     bill.tariff_breakdown = breakdown
 
+    # Save bill and handle concurrent duplicate requests.
     try:
         db.session.commit()
+
+    except IntegrityError as error:
+        db.session.rollback()
+
+        constraint_name = getattr(
+            getattr(error.orig, "diag", None),
+            "constraint_name",
+            None
+        )
+
+        if constraint_name == "uq_bill_meter_billing_period":
+            return jsonify({
+                "status": "error",
+                "message": (
+                    "A bill for this meter and billing period "
+                    "already exists."
+                )
+            }), 409
+
+        return jsonify({
+            "status": "error",
+            "message": "Could not save the estimated bill"
+        }), 500
 
     except Exception:
         db.session.rollback()

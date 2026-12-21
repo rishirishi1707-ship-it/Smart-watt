@@ -14,11 +14,16 @@ from app.utils.auth import create_access_token, token_required
 auth_bp = Blueprint("auth_api", __name__)
 
 
+# --------------------------------------------------
+# USER RESPONSE
+# --------------------------------------------------
+
 def user_response(user):
     return {
         "id": user.id,
         "full_name": user.full_name,
-        "email": user.email
+        "email": user.email,
+        "role": user.role
     }
 
 
@@ -70,6 +75,8 @@ def register():
             "error": "Email already registered"
         }), 409
 
+    # New accounts always receive the default user role.
+    # Never accept an administrator role from registration data.
     user = User(
         full_name=full_name,
         email=email,

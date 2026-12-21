@@ -1,6 +1,6 @@
-
 from flask import Blueprint, request, jsonify, current_app
 
+from app.utils.auth import token_required
 from app.utils.image_validation import load_validated_image
 from app.services.ocr_service import scan_appliance_label
 
@@ -12,6 +12,7 @@ wattage_scan_bp = Blueprint(
 
 
 @wattage_scan_bp.post("/api/appliances/scan-wattage")
+@token_required
 def scan_wattage():
 
     if "image" not in request.files:

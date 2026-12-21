@@ -1,4 +1,3 @@
-
 import { useEffect, useRef, useState } from 'react'
 import {
   Upload,
@@ -10,7 +9,7 @@ import {
   RotateCcw,
 } from 'lucide-react'
 
-import { apiUrl, apiFetch } from '../api'
+import { apiFetch } from '../api'
 
 function WattageScanner({ darkMode = true }) {
   const fileInputRef = useRef(null)
@@ -173,8 +172,10 @@ function WattageScanner({ darkMode = true }) {
       const formData = new FormData()
       formData.append('image', image)
 
-      const response = await fetch(
-        apiUrl('/api/appliances/scan-wattage'),
+      // apiFetch automatically attaches the logged-in user's token.
+      // Do not set Content-Type manually for FormData.
+      const response = await apiFetch(
+        '/api/appliances/scan-wattage',
         {
           method: 'POST',
           body: formData,

@@ -1,11 +1,13 @@
 
 import { useEffect, useState } from 'react'
+
 import {
   apiFetch,
+  readApiResponse,
   setAuthSession,
+  clearAuthSession,
   getAuthToken,
   getAuthUser,
-  clearAuthSession,
 } from './api'
 
 import AuthScreen from './components/AuthScreen'
@@ -15,6 +17,7 @@ import SavedAppliances from './components/SavedAppliances'
 import UsageTracker from './components/UsageTracker'
 import MeterReading from './components/MeterReading'
 import BillHistory from './components/BillHistory'
+import TariffManagement from './components/TariffManagement'
 import EnergyAdvisor from './components/EnergyAdvisor'
 import Settings from './components/Settings'
 import NotificationCenter from './components/NotificationCenter'
@@ -52,7 +55,7 @@ function App() {
     return savedTheme ? savedTheme === 'dark' : true
   })
 
-  // Authentication state
+  // Restore an existing login session.
   const [authStatus, setAuthStatus] = useState(
     () => getAuthToken() ? 'loading' : 'logged-out'
   )
@@ -69,15 +72,7 @@ function App() {
   const [estimatedBill, setEstimatedBill] = useState(null)
   const [billMonth, setBillMonth] = useState('')
 
-  // Save theme
-  useEffect(() => {
-    localStorage.setItem(
-      'smart-watt-theme',
-      darkMode ? 'dark' : 'light'
-    )
-  }, [darkMode])
-
-  // Validate an existing login session
+  // Validate an existing login session.
   useEffect(() => {
     const token = getAuthToken()
 
@@ -92,18 +87,22 @@ function App() {
     async function validateSession() {
       try {
         const response = await apiFetch('/api/auth/me')
-        const data = await response.json()
+        const data = await readApiResponse(response)
 
         if (!response.ok || !data.user) {
-          throw new Error('Session expired')
+          throw new Error(
+            data.error || data.message || 'Session expired'
+          )
         }
 
         if (!cancelled) {
           setUser(data.user)
           setAuthStatus('logged-in')
         }
-      } catch {
+      } catch (error) {
         if (!cancelled) {
+          console.error('Session validation failed:', error)
+
           clearAuthSession()
           setUser(null)
           setAuthStatus('logged-out')
@@ -118,19 +117,37 @@ function App() {
     }
   }, [])
 
-  // Login or registration completed
+  // Save theme.
+  useEffect(() => {
+    localStorage.setItem(
+      'smart-watt-theme',
+      darkMode ? 'dark' : 'light'
+    )
+  }, [darkMode])
+
+  // Login or registration completed.
   const handleAuthenticated = (token, authenticatedUser) => {
     setAuthSession(token, authenticatedUser)
     setUser(authenticatedUser)
+
     setAuthStatus('logged-in')
     setActivePage('Dashboard')
     setActiveTab('scanner')
     setMobileMenuOpen(false)
+
+    // Start with a clean dashboard state.
+    // Actual data is fetched for the authenticated account.
+    setTotalConsumption(0)
+    setMonthlyData([])
+    setRecentReadings([])
+    setEstimatedBill(null)
+    setBillMonth('')
   }
 
-  // Logout
+  // Logout.
   const handleLogout = () => {
     clearAuthSession()
+
     setUser(null)
     setAuthStatus('logged-out')
     setActivePage('Dashboard')
@@ -144,7 +161,7 @@ function App() {
     setBillMonth('')
   }
 
-  // Close mobile menu using Escape
+  // Close mobile menu using Escape.
   useEffect(() => {
     const handleEscape = (event) => {
       if (event.key === 'Escape') {
@@ -159,7 +176,7 @@ function App() {
     }
   }, [])
 
-  // Fetch dashboard data for the authenticated user
+  // Fetch dashboard data for the authenticated user.
   useEffect(() => {
     if (authStatus !== 'logged-in' || activePage !== 'Dashboard') {
       return
@@ -170,10 +187,14 @@ function App() {
     const fetchDashboardData = async () => {
       try {
         const metersResponse = await apiFetch('/api/meters')
-        const metersData = await metersResponse.json()
+        const metersData = await readApiResponse(metersResponse)
 
         if (!metersResponse.ok) {
-          throw new Error(metersData.error || 'Failed to fetch meters')
+          throw new Error(
+            metersData.error ||
+            metersData.message ||
+            'Failed to fetch meters'
+          )
         }
 
         if (!metersData.meters || metersData.meters.length === 0) {
@@ -184,6 +205,7 @@ function App() {
             setBillMonth('')
             setRecentReadings([])
           }
+
           return
         }
 
@@ -193,10 +215,14 @@ function App() {
           `/api/meters/${meterId}/readings`
         )
 
-        const readingsData = await readingsResponse.json()
+        const readingsData = await readApiResponse(readingsResponse)
 
         if (!readingsResponse.ok) {
-          throw new Error(readingsData.error || 'Failed to fetch readings')
+          throw new Error(
+            readingsData.error ||
+            readingsData.message ||
+            'Failed to fetch readings'
+          )
         }
 
         const readings = readingsData.readings || []
@@ -225,7 +251,9 @@ function App() {
         readings.forEach((reading) => {
           if (reading.consumed_units == null) return
 
-          const date = new Date(reading.reading_date + 'T00:00:00')
+          const date = new Date(
+            reading.reading_date + 'T00:00:00'
+          )
 
           const monthKey = `${date.getFullYear()}-${String(
             date.getMonth() + 1
@@ -259,10 +287,14 @@ function App() {
           `/api/bills/?meter_id=${meterId}`
         )
 
-        const billsData = await billsResponse.json()
+        const billsData = await readApiResponse(billsResponse)
 
         if (!billsResponse.ok) {
-          throw new Error(billsData.error || 'Failed to fetch bills')
+          throw new Error(
+            billsData.error ||
+            billsData.message ||
+            'Failed to fetch bills'
+          )
         }
 
         const bills = billsData.bills || []
@@ -275,7 +307,9 @@ function App() {
           if (bills.length > 0) {
             const latestBill = bills[0]
 
-            setEstimatedBill(Number(latestBill.estimated_amount))
+            setEstimatedBill(
+              Number(latestBill.estimated_amount)
+            )
 
             const monthName = new Date(
               latestBill.billing_year,
@@ -305,7 +339,7 @@ function App() {
     }
   }, [authStatus, activePage, user?.id])
 
-  // Theme styles
+  // Theme styles.
   const bg = darkMode
     ? 'bg-slate-950 text-white'
     : 'bg-slate-100 text-slate-900'
@@ -322,29 +356,19 @@ function App() {
     ? 'text-slate-400'
     : 'text-slate-500'
 
-  const navItems = [
-    { label: 'Dashboard', icon: LayoutDashboard },
-    { label: 'Consumption', icon: Zap },
-    { label: 'Appliances', icon: Plug },
-    { label: 'Bill History', icon: Receipt },
-    { label: 'Energy Advisor', icon: Lightbulb },
-    { label: 'Settings', icon: SettingsIcon },
-  ]
-
-  const handleNavigation = (page) => {
-    setActivePage(page)
-    setMobileMenuOpen(false)
-  }
-
-  // Loading splash
+  // Loading screen while restoring an existing session.
   if (authStatus === 'loading') {
     return (
-      <div className={`min-h-screen flex flex-col items-center justify-center ${bg}`}>
+      <div
+        className={`min-h-screen flex flex-col items-center justify-center ${bg}`}
+      >
         <div className="w-16 h-16 rounded-2xl bg-emerald-500 flex items-center justify-center shadow-lg shadow-emerald-500/20">
           <Zap size={34} className="text-white" fill="white" />
         </div>
 
-        <h1 className="text-2xl font-bold mt-5">Smart Watt</h1>
+        <h1 className="text-2xl font-bold mt-5">
+          Smart Watt
+        </h1>
 
         <p className={`text-sm mt-2 ${mutedText}`}>
           Preparing your energy dashboard...
@@ -355,7 +379,23 @@ function App() {
     )
   }
 
-  // Welcome, login and registration
+  // Main navigation.
+  const navItems = [
+    { label: 'Dashboard', icon: LayoutDashboard },
+    { label: 'Consumption', icon: Zap },
+    { label: 'Appliances', icon: Plug },
+    { label: 'Bill History', icon: Receipt },
+    { label: 'Tariff Management', icon: Wallet },
+    { label: 'Energy Advisor', icon: Lightbulb },
+    { label: 'Settings', icon: SettingsIcon },
+  ]
+
+  const handleNavigation = (page) => {
+    setActivePage(page)
+    setMobileMenuOpen(false)
+  }
+
+  // Welcome, login and registration.
   if (authStatus === 'logged-out') {
     return (
       <AuthScreen
@@ -413,7 +453,10 @@ function App() {
                 </div>
 
                 <div>
-                  <h1 className="text-xl font-bold">Smart Watt</h1>
+                  <h1 className="text-xl font-bold">
+                    Smart Watt
+                  </h1>
+
                   <p className={`text-xs ${mutedText}`}>
                     Electricity Tracker
                   </p>
@@ -423,7 +466,9 @@ function App() {
               <button
                 onClick={() => setMobileMenuOpen(false)}
                 className={`p-2 rounded-lg ${
-                  darkMode ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+                  darkMode
+                    ? 'hover:bg-slate-800'
+                    : 'hover:bg-slate-100'
                 }`}
                 aria-label="Close menu"
               >
@@ -461,7 +506,9 @@ function App() {
             <button
               onClick={() => setMobileMenuOpen(true)}
               className={`md:hidden shrink-0 p-2 rounded-lg ${
-                darkMode ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+                darkMode
+                  ? 'hover:bg-slate-800'
+                  : 'hover:bg-slate-100'
               }`}
               aria-label="Open navigation menu"
               aria-expanded={mobileMenuOpen}
@@ -482,7 +529,11 @@ function App() {
 
           <div className="flex items-center gap-1 md:gap-3 shrink-0">
             <div className="hidden sm:flex items-center gap-2 mr-2">
-              <UserCircle size={19} className="text-emerald-500" />
+              <UserCircle
+                size={19}
+                className="text-emerald-500"
+              />
+
               <span className="text-sm font-medium max-w-32 truncate">
                 {user?.full_name || 'User'}
               </span>
@@ -493,12 +544,18 @@ function App() {
             <button
               onClick={() => setDarkMode(!darkMode)}
               className={`p-2 rounded-lg ${
-                darkMode ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+                darkMode
+                  ? 'hover:bg-slate-800'
+                  : 'hover:bg-slate-100'
               }`}
               title="Toggle theme"
               aria-label="Toggle theme"
             >
-              {darkMode ? <Sun size={20} /> : <Moon size={20} />}
+              {darkMode ? (
+                <Sun size={20} />
+              ) : (
+                <Moon size={20} />
+              )}
             </button>
           </div>
         </header>
@@ -525,7 +582,9 @@ function App() {
                       ? `₹${estimatedBill.toFixed(2)}`
                       : 'No bill yet'
                   }
-                  subtitle={billMonth || 'Calculate a bill to see it here'}
+                  subtitle={
+                    billMonth || 'Calculate a bill to see it here'
+                  }
                   icon={Wallet}
                   color="text-blue-500"
                   card={card}
@@ -552,7 +611,9 @@ function App() {
               </div>
 
               {/* Monthly Consumption Chart */}
-              <section className={`mt-8 rounded-2xl border p-4 md:p-6 ${card}`}>
+              <section
+                className={`mt-8 rounded-2xl border p-4 md:p-6 ${card}`}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 className="text-xl font-semibold">
@@ -577,7 +638,10 @@ function App() {
 
                 <div className="mt-8 h-80 w-full">
                   {monthlyData.length > 0 ? (
-                    <ResponsiveContainer width="100%" height="100%">
+                    <ResponsiveContainer
+                      width="100%"
+                      height="100%"
+                    >
                       <BarChart
                         data={monthlyData}
                         margin={{
@@ -591,7 +655,9 @@ function App() {
                         <CartesianGrid
                           vertical={false}
                           strokeDasharray="4 4"
-                          stroke={darkMode ? '#263449' : '#e2e8f0'}
+                          stroke={
+                            darkMode ? '#263449' : '#e2e8f0'
+                          }
                         />
 
                         <XAxis
@@ -599,7 +665,9 @@ function App() {
                           axisLine={false}
                           tickLine={false}
                           tick={{
-                            fill: darkMode ? '#94a3b8' : '#64748b',
+                            fill: darkMode
+                              ? '#94a3b8'
+                              : '#64748b',
                             fontSize: 13,
                           }}
                           dy={12}
@@ -609,7 +677,9 @@ function App() {
                           axisLine={false}
                           tickLine={false}
                           tick={{
-                            fill: darkMode ? '#94a3b8' : '#64748b',
+                            fill: darkMode
+                              ? '#94a3b8'
+                              : '#64748b',
                             fontSize: 12,
                           }}
                           width={45}
@@ -618,15 +688,21 @@ function App() {
 
                         <Tooltip
                           cursor={{
-                            fill: darkMode ? '#1e293b' : '#f1f5f9',
+                            fill: darkMode
+                              ? '#1e293b'
+                              : '#f1f5f9',
                           }}
                           contentStyle={{
-                            backgroundColor: darkMode ? '#0f172a' : '#ffffff',
+                            backgroundColor: darkMode
+                              ? '#0f172a'
+                              : '#ffffff',
                             border: `1px solid ${
                               darkMode ? '#334155' : '#e2e8f0'
                             }`,
                             borderRadius: '12px',
-                            color: darkMode ? '#ffffff' : '#0f172a',
+                            color: darkMode
+                              ? '#ffffff'
+                              : '#0f172a',
                             padding: '12px',
                           }}
                           formatter={(value) => [
@@ -657,7 +733,9 @@ function App() {
               </section>
 
               {/* Recent Meter Readings */}
-              <section className={`mt-8 rounded-2xl border p-4 md:p-6 ${card}`}>
+              <section
+                className={`mt-8 rounded-2xl border p-4 md:p-6 ${card}`}
+              >
                 <div className="mb-6">
                   <h3 className="text-xl font-semibold">
                     Recent Meter Readings
@@ -674,13 +752,26 @@ function App() {
                       <thead>
                         <tr
                           className={`border-b ${
-                            darkMode ? 'border-slate-700' : 'border-slate-200'
+                            darkMode
+                              ? 'border-slate-700'
+                              : 'border-slate-200'
                           }`}
                         >
-                          <th className="px-4 py-3 font-semibold">Reading Date</th>
-                          <th className="px-4 py-3 font-semibold">Previous Reading</th>
-                          <th className="px-4 py-3 font-semibold">Current Reading</th>
-                          <th className="px-4 py-3 font-semibold">Units Consumed</th>
+                          <th className="px-4 py-3 font-semibold">
+                            Reading Date
+                          </th>
+
+                          <th className="px-4 py-3 font-semibold">
+                            Previous Reading
+                          </th>
+
+                          <th className="px-4 py-3 font-semibold">
+                            Current Reading
+                          </th>
+
+                          <th className="px-4 py-3 font-semibold">
+                            Units Consumed
+                          </th>
                         </tr>
                       </thead>
 
@@ -689,7 +780,9 @@ function App() {
                           <tr
                             key={reading.id}
                             className={`border-b ${
-                              darkMode ? 'border-slate-800' : 'border-slate-100'
+                              darkMode
+                                ? 'border-slate-800'
+                                : 'border-slate-100'
                             }`}
                           >
                             <td className="px-4 py-4">
@@ -743,7 +836,9 @@ function App() {
             <div>
               <div
                 className={`flex flex-wrap gap-3 mb-6 border-b pb-4 ${
-                  darkMode ? 'border-slate-800' : 'border-slate-200'
+                  darkMode
+                    ? 'border-slate-800'
+                    : 'border-slate-200'
                 }`}
               >
                 <TabButton
@@ -791,6 +886,10 @@ function App() {
             <BillHistory darkMode={darkMode} />
           )}
 
+          {/* Tariff Management */}
+          {activePage === 'Tariff Management' && (
+           <TariffManagement darkMode={darkMode} user={user} />
+      )}
           {/* Energy Advisor */}
           {activePage === 'Energy Advisor' && (
             <EnergyAdvisor darkMode={darkMode} />
@@ -811,7 +910,7 @@ function App() {
   )
 }
 
-// Sidebar content
+// Sidebar content.
 function SidebarContent({
   navItems,
   activePage,
@@ -827,7 +926,10 @@ function SidebarContent({
         </div>
 
         <div>
-          <h1 className="text-xl font-bold">Smart Watt</h1>
+          <h1 className="text-xl font-bold">
+            Smart Watt
+          </h1>
+
           <p className={`text-xs ${mutedText}`}>
             Electricity Tracker
           </p>
@@ -853,7 +955,9 @@ function SidebarContent({
       >
         <div className="flex items-center gap-2 text-emerald-500 mb-2">
           <Lightbulb size={18} />
-          <span className="font-semibold text-sm">Energy Tip</span>
+          <span className="font-semibold text-sm">
+            Energy Tip
+          </span>
         </div>
 
         <p className={`text-xs leading-5 ${mutedText}`}>
@@ -864,7 +968,7 @@ function SidebarContent({
   )
 }
 
-// Dashboard statistic card
+// Dashboard statistic card.
 function StatCard({
   title,
   value,
@@ -877,23 +981,29 @@ function StatCard({
   return (
     <div className={`rounded-2xl border p-5 ${card}`}>
       <div className="flex items-center justify-between">
-        <p className={`text-sm ${mutedText}`}>{title}</p>
+        <p className={`text-sm ${mutedText}`}>
+          {title}
+        </p>
 
         <div className={`p-3 rounded-xl bg-slate-500/10 ${color}`}>
           <Icon size={22} />
         </div>
       </div>
 
-      <h3 className="text-2xl font-bold mt-5">{value}</h3>
+      <h3 className="text-2xl font-bold mt-5">
+        {value}
+      </h3>
 
       {subtitle && (
-        <p className={`text-xs mt-2 ${mutedText}`}>{subtitle}</p>
+        <p className={`text-xs mt-2 ${mutedText}`}>
+          {subtitle}
+        </p>
       )}
     </div>
   )
 }
 
-// Sidebar navigation item
+// Sidebar navigation item.
 function NavItem({ item, active, onClick, darkMode }) {
   const Icon = item.icon
 
@@ -914,7 +1024,7 @@ function NavItem({ item, active, onClick, darkMode }) {
   )
 }
 
-// Appliance tab button
+// Appliance tab button.
 function TabButton({ label, active, onClick, darkMode }) {
   return (
     <button

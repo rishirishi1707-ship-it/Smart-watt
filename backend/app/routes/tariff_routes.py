@@ -1,5 +1,5 @@
 
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, g
 from decimal import Decimal, InvalidOperation
 
 from extensions import db
@@ -30,12 +30,18 @@ def parse_decimal(value):
 
 # --------------------------------------------------
 # 1. CREATE A TARIFF PLAN
-# AUTHENTICATION REQUIRED
+# ADMINISTRATOR ONLY
 # --------------------------------------------------
 
 @tariff_bp.route("/api/tariffs", methods=["POST"])
 @token_required
 def create_tariff():
+
+    # Only administrators can create shared tariff plans.
+    if g.current_user.role != "admin":
+        return jsonify({
+            "error": "Administrator access required"
+        }), 403
 
     data = request.get_json(silent=True)
 
