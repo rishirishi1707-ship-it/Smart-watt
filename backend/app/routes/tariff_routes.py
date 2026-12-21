@@ -37,7 +37,6 @@ def parse_decimal(value):
 @token_required
 def create_tariff():
 
-    # Only administrators can create shared tariff plans.
     if g.current_user.role != "admin":
         return jsonify({
             "error": "Administrator access required"
@@ -53,6 +52,7 @@ def create_tariff():
     plan_name = data.get("plan_name")
     region = data.get("region")
     currency = data.get("currency", "INR")
+    plan_type = data.get("plan_type", "admin")
     slabs = data.get("slabs")
 
     # Validate plan name.
@@ -66,6 +66,19 @@ def create_tariff():
     if len(plan_name) > 100:
         return jsonify({
             "error": "Plan name cannot exceed 100 characters"
+        }), 400
+
+    # Validate plan type.
+    if not isinstance(plan_type, str):
+        return jsonify({
+            "error": "Invalid tariff plan type"
+        }), 400
+
+    plan_type = plan_type.strip().lower()
+
+    if plan_type not in ("admin", "demo"):
+        return jsonify({
+            "error": "Plan type must be admin or demo"
         }), 400
 
     # Validate region.
@@ -146,7 +159,6 @@ def create_tariff():
                     )
                 }), 400
 
-            # Numeric(10, 2) supports at most 8 integer digits.
             for value in (minimum, rate):
 
                 if (
@@ -177,12 +189,11 @@ def create_tariff():
                 (minimum, maximum, rate)
             )
 
-        # Sort slabs by minimum units.
+        # Sort slabs.
         validated_slabs.sort(
             key=lambda item: item[0]
         )
 
-        # First slab must start at zero.
         if validated_slabs[0][0] != 0:
             return jsonify({
                 "error": "The first slab must start at 0 units"
@@ -193,9 +204,7 @@ def create_tariff():
 
             minimum, maximum, rate = validated_slabs[index]
 
-            is_last = (
-                index == len(validated_slabs) - 1
-            )
+            is_last = index == len(validated_slabs) - 1
 
             if not is_last and maximum is None:
                 return jsonify({
@@ -206,9 +215,7 @@ def create_tariff():
 
             if index > 0:
 
-                previous_maximum = (
-                    validated_slabs[index - 1][1]
-                )
+                previous_maximum = validated_slabs[index - 1][1]
 
                 if (
                     previous_maximum is None
@@ -221,7 +228,6 @@ def create_tariff():
                         )
                     }), 400
 
-        # Final slab must be open-ended.
         if validated_slabs[-1][1] is not None:
             return jsonify({
                 "error": "The final slab must have no maximum"
@@ -232,6 +238,7 @@ def create_tariff():
             plan_name=plan_name,
             region=region,
             currency=currency,
+            plan_type=plan_type,
             is_active=True
         )
 
@@ -257,6 +264,7 @@ def create_tariff():
             "message": "Tariff plan created successfully",
             "tariff_id": plan.id,
             "plan_name": plan.plan_name,
+            "plan_type": plan.plan_type,
             "currency": plan.currency
         }), 201
 
@@ -309,6 +317,7 @@ def get_tariffs():
                 "plan_name": plan.plan_name,
                 "region": plan.region,
                 "currency": plan.currency,
+                "plan_type": plan.plan_type,
                 "is_active": plan.is_active,
 
                 "slabs": [

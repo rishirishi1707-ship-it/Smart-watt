@@ -9,6 +9,8 @@ import {
   CheckCircle2,
   AlertCircle,
   Layers,
+  ShieldCheck,
+  FlaskConical,
 } from 'lucide-react'
 
 export default function TariffManagement({ darkMode = true, user }) {
@@ -17,6 +19,7 @@ export default function TariffManagement({ darkMode = true, user }) {
   const [planName, setPlanName] = useState('')
   const [region, setRegion] = useState('')
   const [currency, setCurrency] = useState('INR')
+  const [planType, setPlanType] = useState('admin')
 
   const [slabs, setSlabs] = useState([
     { min_units: '0', max_units: '', rate_per_unit: '' },
@@ -113,6 +116,12 @@ export default function TariffManagement({ darkMode = true, user }) {
       return
     }
 
+    if (!['admin', 'demo'].includes(planType)) {
+      setMessage('Select a valid tariff plan type.')
+      setMessageType('error')
+      return
+    }
+
     const formattedSlabs = slabs.map((slab) => ({
       min_units: Number(slab.min_units),
       max_units:
@@ -189,6 +198,7 @@ export default function TariffManagement({ darkMode = true, user }) {
           plan_name: planName.trim(),
           region: region.trim() || null,
           currency: currency.trim().toUpperCase(),
+          plan_type: planType,
           slabs: formattedSlabs,
         }),
       })
@@ -209,6 +219,7 @@ export default function TariffManagement({ darkMode = true, user }) {
       setPlanName('')
       setRegion('')
       setCurrency('INR')
+      setPlanType('admin')
       setSlabs([
         { min_units: '0', max_units: '', rate_per_unit: '' },
       ])
@@ -220,6 +231,24 @@ export default function TariffManagement({ darkMode = true, user }) {
     } finally {
       setSaving(false)
     }
+  }
+
+  const getPlanTypeBadge = (type) => {
+    if (type === 'demo') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-3 py-1 text-xs font-semibold text-amber-500">
+          <FlaskConical size={13} />
+          Demo · Sample Rates
+        </span>
+      )
+    }
+
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/10 px-3 py-1 text-xs font-semibold text-blue-500">
+        <ShieldCheck size={13} />
+        Admin Tariff Plan
+      </span>
+    )
   }
 
   return (
@@ -240,7 +269,7 @@ export default function TariffManagement({ darkMode = true, user }) {
                   Create Tariff Plan
                 </h3>
                 <p className={`text-sm mt-1 ${muted}`}>
-                  Define the electricity rates and consumption slabs.
+                  Define electricity rates and consumption slabs.
                 </p>
               </div>
             </div>
@@ -249,6 +278,7 @@ export default function TariffManagement({ darkMode = true, user }) {
           <form onSubmit={handleSubmit} className="space-y-6">
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+
               <div>
                 <label className="block text-sm font-medium mb-2">
                   Tariff Plan Name *
@@ -292,6 +322,29 @@ export default function TariffManagement({ darkMode = true, user }) {
                   required
                 />
               </div>
+
+              <div>
+                <label className="block text-sm font-medium mb-2">
+                  Tariff Plan Type *
+                </label>
+
+                <select
+                  className={inputClass}
+                  value={planType}
+                  onChange={(e) => setPlanType(e.target.value)}
+                  required
+                >
+                  <option value="admin">Admin Tariff Plan</option>
+                  <option value="demo">Demo / Sample Plan</option>
+                </select>
+
+                <p className={`mt-2 text-xs ${muted}`}>
+                  {planType === 'demo'
+                    ? 'Sample rates for demonstration only. Not official electricity rates.'
+                    : 'Admin-managed tariff plan. Verify provider rates before using for actual billing.'}
+                </p>
+              </div>
+
             </div>
 
             <div>
@@ -492,9 +545,20 @@ export default function TariffManagement({ darkMode = true, user }) {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <h4 className="font-semibold">{plan.plan_name}</h4>
-                    <p className={`mt-1 text-sm ${muted}`}>
+
+                    <div className="mt-2">
+                      {getPlanTypeBadge(plan.plan_type)}
+                    </div>
+
+                    <p className={`mt-2 text-sm ${muted}`}>
                       {plan.region || 'Region not specified'} · {plan.currency}
                     </p>
+
+                    {plan.plan_type === 'demo' && (
+                      <p className="mt-2 text-xs text-amber-500">
+                        Sample rates only. Do not treat these as verified provider rates.
+                      </p>
+                    )}
                   </div>
 
                   <span
