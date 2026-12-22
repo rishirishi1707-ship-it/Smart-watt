@@ -597,3 +597,56 @@ def deactivate_tariff(tariff_id):
         return jsonify({
             "error": "Failed to deactivate tariff plan"
         }), 500
+# --------------------------------------------------
+# TEMPORARY: CHECK TARIFF PLAN REFERENCES
+# ADMINISTRATOR ONLY - READ ONLY
+# --------------------------------------------------
+
+@tariff_bp.route(
+    "/api/tariffs/<int:tariff_id>/reference-check",
+    methods=["GET"]
+)
+@token_required
+def check_tariff_references(tariff_id):
+
+    if not is_admin():
+        return jsonify({
+            "error": "Administrator access required"
+        }), 403
+
+    plan = db.session.get(TariffPlan, tariff_id)
+
+    if not plan:
+        return jsonify({
+            "error": "Tariff plan not found"
+        }), 404
+
+    meter_ids = [
+        meter_id
+        for (meter_id,) in (
+            db.session.query(Meter.id)
+            .filter(Meter.tariff_plan_id == tariff_id)
+            .all()
+        )
+    ]
+
+    bill_count = (
+        Bill.query
+        .filter_by(tariff_plan_id=tariff_id)
+        .count()
+    )
+
+    return jsonify({
+        "status": "success",
+        "tariff": {
+            "id": plan.id,
+            "plan_name": plan.plan_name,
+            "plan_type": plan.plan_type,
+            "is_active": plan.is_active
+        },
+        "references": {
+            "meter_count": len(meter_ids),
+            "meter_ids": meter_ids,
+            "historical_bill_count": bill_count
+        }
+    }), 200
