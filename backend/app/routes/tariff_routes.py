@@ -233,6 +233,25 @@ def create_tariff():
                 "error": "The final slab must have no maximum"
             }), 400
 
+        # Prevent another active plan of the same type.
+        existing_plan = (
+            TariffPlan.query
+            .filter_by(
+                plan_type=plan_type,
+                is_active=True
+            )
+            .first()
+        )
+
+        if existing_plan:
+            return jsonify({
+                "error": (
+                    f"An active {plan_type} tariff plan "
+                    "already exists."
+                ),
+                "existing_tariff_id": existing_plan.id
+            }), 409
+
         # Create tariff plan.
         plan = TariffPlan(
             plan_name=plan_name,
