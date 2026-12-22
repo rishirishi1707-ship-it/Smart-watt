@@ -7,7 +7,16 @@ from werkzeug.security import (
 from sqlalchemy.exc import IntegrityError
 
 from extensions import db
-from app.models import User
+from app.models import (
+    User,
+    Meter,
+    MeterReading,
+    Bill,
+    Appliance,
+    ApplianceUsage,
+    Alert,
+    Recommendation
+)
 from app.utils.auth import create_access_token, token_required
 
 
@@ -206,3 +215,153 @@ def admin_user_report():
         "normal_user_count": len(normal_user_ids),
         "normal_user_ids": normal_user_ids
     }), 200
+# --------------------------------------------------
+# TEMPORARY ADMIN CLEANUP - FIXED USER IDS ONLY
+# --------------------------------------------------
+
+@auth_bp.route(
+    "/api/auth/admin/cleanup-test-users",
+    methods=["POST"]
+)
+@token_required
+def cleanup_test_users():
+
+    target_user_ids = [5, 6, 8]
+
+    if g.current_user.role != "admin" or g.current_user.id != 7:
+        return jsonify({
+            "error": "Administrator access required"
+        }), 403
+
+    data = request.get_json(silent=True) or {}
+
+    if data.get("confirm") != "DELETE_USERS_5_6_8":
+        return jsonify({
+            "error": "Confirmation phrase is missing or incorrect"
+        }), 400
+
+    try:
+        admin = User.query.filter_by(
+            id=7,
+            role="admin"
+        ).first()
+
+        if not admin:
+            return jsonify({
+                "error": "Admin account ID 7 was not found"
+            }), 409
+
+        target_users = User.query.filter(
+            User.id.in_(target_user_ids)
+        ).all()
+
+        found_ids = {user.id for user in target_users}
+
+        if found_ids != set(target_user_ids):
+            return jsonify({
+                "error": "Target accounts do not match expected IDs",
+                "found_ids": sorted(found_ids)
+            }), 409
+
+        if any(user.role != "user" for user in target_users):
+            return jsonify({
+                "error": "A target account is not a normal user"
+            }), 409
+
+        appliance_ids = [
+            appliance_id
+            for (appliance_id,) in (
+                db.session.query(Appliance.id)
+                .filter(Appliance.user_id.in_(target_user_ids))
+                .all()
+            )
+        ]
+
+        meter_ids = [
+            meter_id
+            for (meter_id,) in (
+                db.session.query(Meter.id)
+                .filter(Meter.user_id.in_(target_user_ids))
+                .all()
+            )
+        ]
+
+        deleted_counts = {}
+
+        if appliance_ids:
+            deleted_counts["appliance_usage"] = (
+                db.session.query(ApplianceUsage)
+                .filter(
+                    ApplianceUsage.appliance_id.in_(appliance_ids)
+                )
+                .delete(synchronize_session=False)
+            )
+        else:
+            deleted_counts["appliance_usage"] = 0
+
+        deleted_counts["appliances"] = (
+            db.session.query(Appliance)
+            .filter(Appliance.user_id.in_(target_user_ids))
+            .delete(synchronize_session=False)
+        )
+
+        if meter_ids:
+            deleted_counts["meter_readings"] = (
+                db.session.query(MeterReading)
+                .filter(
+                    MeterReading.meter_id.in_(meter_ids)
+                )
+                .delete(synchronize_session=False)
+            )
+
+            deleted_counts["bills"] = (
+                db.session.query(Bill)
+                .filter(Bill.meter_id.in_(meter_ids))
+                .delete(synchronize_session=False)
+            )
+        else:
+            deleted_counts["meter_readings"] = 0
+            deleted_counts["bills"] = 0
+
+        deleted_counts["meters"] = (
+            db.session.query(Meter)
+            .filter(Meter.user_id.in_(target_user_ids))
+            .delete(synchronize_session=False)
+        )
+
+        deleted_counts["alerts"] = (
+            db.session.query(Alert)
+            .filter(Alert.user_id.in_(target_user_ids))
+            .delete(synchronize_session=False)
+        )
+
+        deleted_counts["recommendations"] = (
+            db.session.query(Recommendation)
+            .filter(Recommendation.user_id.in_(target_user_ids))
+            .delete(synchronize_session=False)
+        )
+
+        deleted_counts["users"] = (
+            db.session.query(User)
+            .filter(
+                User.id.in_(target_user_ids),
+                User.role == "user"
+            )
+            .delete(synchronize_session=False)
+        )
+
+        db.session.commit()
+
+        return jsonify({
+            "status": "success",
+            "deleted_counts": deleted_counts,
+            "preserved_admin_id": 7
+        }), 200
+
+    except Exception:
+        db.session.rollback()
+
+        return jsonify({
+            "status": "error",
+            "message": "Cleanup failed. All changes were rolled back."
+        }), 500
