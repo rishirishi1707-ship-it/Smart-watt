@@ -136,9 +136,18 @@ def login():
 
     user = User.query.filter_by(email=email).first()
 
-    if not user or not check_password_hash(
-        user.password_hash, password
-    ):
+    # Temporary authentication diagnostic
+    password_matches = bool(
+        user and check_password_hash(user.password_hash, password)
+    )
+
+    print("AUTH_DIAG:", {
+        "user_found": user is not None,
+        "password_matches": password_matches,
+        "role": user.role if user else None
+    })
+
+    if not user or not password_matches:
         return jsonify({
             "error": "Invalid email or password"
         }), 401
