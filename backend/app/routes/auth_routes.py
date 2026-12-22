@@ -163,3 +163,46 @@ def current_user():
     return jsonify({
         "user": user_response(g.current_user)
     }), 200
+# --------------------------------------------------
+# TEMPORARY ADMIN USER REPORT - READ ONLY
+# --------------------------------------------------
+
+@auth_bp.route("/api/auth/admin/user-report", methods=["GET"])
+@token_required
+def admin_user_report():
+
+    if g.current_user.role != "admin":
+        return jsonify({
+            "error": "Administrator access required"
+        }), 403
+
+    total_users = User.query.count()
+
+    admin_ids = [
+        user_id
+        for (user_id,) in (
+            db.session.query(User.id)
+            .filter_by(role="admin")
+            .order_by(User.id.asc())
+            .all()
+        )
+    ]
+
+    normal_user_ids = [
+        user_id
+        for (user_id,) in (
+            db.session.query(User.id)
+            .filter_by(role="user")
+            .order_by(User.id.asc())
+            .all()
+        )
+    ]
+
+    return jsonify({
+        "status": "success",
+        "total_users": total_users,
+        "admin_count": len(admin_ids),
+        "admin_ids": admin_ids,
+        "normal_user_count": len(normal_user_ids),
+        "normal_user_ids": normal_user_ids
+    }), 200
