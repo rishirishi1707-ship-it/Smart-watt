@@ -4,6 +4,7 @@ from decimal import Decimal, InvalidOperation
 
 from extensions import db
 from app.models.tariff_plan import TariffPlan, TariffSlab
+from app.models import Meter, Bill
 from app.utils.auth import token_required
 
 
@@ -29,6 +30,217 @@ def parse_decimal(value):
 
 
 # --------------------------------------------------
+# HELPER: CHECK ADMINISTRATOR
+# --------------------------------------------------
+
+def is_admin():
+    return g.current_user.role == "admin"
+
+
+# --------------------------------------------------
+# HELPER: VALIDATE PLAN DETAILS
+# --------------------------------------------------
+
+def validate_plan_details(data, include_plan_type=False):
+
+    plan_name = data.get("plan_name")
+    region = data.get("region")
+    currency = data.get("currency", "INR")
+
+    if not isinstance(plan_name, str) or not plan_name.strip():
+        raise ValueError("Plan name is required")
+
+    plan_name = plan_name.strip()
+
+    if len(plan_name) > 100:
+        raise ValueError("Plan name cannot exceed 100 characters")
+
+    if region is not None:
+
+        if not isinstance(region, str):
+            raise ValueError("Region must be text")
+
+        region = region.strip() or None
+
+        if region and len(region) > 100:
+            raise ValueError("Region cannot exceed 100 characters")
+
+    if not isinstance(currency, str):
+        raise ValueError("Currency must be a 3-letter code")
+
+    currency = currency.strip().upper()
+
+    if len(currency) != 3 or not currency.isalpha():
+        raise ValueError("Currency must be a valid 3-letter code")
+
+    plan_type = "admin"
+
+    if include_plan_type:
+
+        plan_type = data.get("plan_type", "admin")
+
+        if not isinstance(plan_type, str):
+            raise ValueError("Invalid tariff plan type")
+
+        plan_type = plan_type.strip().lower()
+
+        if plan_type not in ("admin", "demo"):
+            raise ValueError("Plan type must be admin or demo")
+
+    return plan_name, region, currency, plan_type
+
+
+# --------------------------------------------------
+# HELPER: VALIDATE TARIFF SLABS
+# --------------------------------------------------
+
+def validate_slabs(slabs):
+
+    if not isinstance(slabs, list) or not slabs:
+        raise ValueError("At least one tariff slab is required")
+
+    validated_slabs = []
+
+    for slab in slabs:
+
+        if not isinstance(slab, dict):
+            raise ValueError("Each tariff slab must be an object")
+
+        if (
+            "min_units" not in slab
+            or "rate_per_unit" not in slab
+        ):
+            raise ValueError(
+                "Each slab requires min_units and rate_per_unit"
+            )
+
+        minimum = parse_decimal(slab["min_units"])
+
+        maximum = (
+            parse_decimal(slab["max_units"])
+            if slab.get("max_units") is not None
+            else None
+        )
+
+        rate = parse_decimal(slab["rate_per_unit"])
+
+        if minimum < 0 or rate < 0:
+            raise ValueError("Units and rates cannot be negative")
+
+        if maximum is not None and maximum <= minimum:
+            raise ValueError(
+                "Maximum units must exceed minimum units"
+            )
+
+        for value in (minimum, rate):
+
+            if (
+                value > Decimal("99999999.99")
+                or value.as_tuple().exponent < -2
+            ):
+                raise ValueError(
+                    "Slab values must fit the database's "
+                    "2-decimal precision"
+                )
+
+        if maximum is not None:
+
+            if (
+                maximum > Decimal("99999999.99")
+                or maximum.as_tuple().exponent < -2
+            ):
+                raise ValueError(
+                    "Slab values must fit the database's "
+                    "2-decimal precision"
+                )
+
+        validated_slabs.append(
+            (minimum, maximum, rate)
+        )
+
+    # Sort slabs by starting units.
+    validated_slabs.sort(key=lambda item: item[0])
+
+    if validated_slabs[0][0] != 0:
+        raise ValueError("The first slab must start at 0 units")
+
+    # Validate continuity.
+    for index in range(len(validated_slabs)):
+
+        minimum, maximum, rate = validated_slabs[index]
+
+        is_last = index == len(validated_slabs) - 1
+
+        if not is_last and maximum is None:
+            raise ValueError(
+                "Only the final slab can have no maximum"
+            )
+
+        if index > 0:
+
+            previous_maximum = validated_slabs[index - 1][1]
+
+            if (
+                previous_maximum is None
+                or minimum != previous_maximum
+            ):
+                raise ValueError(
+                    "Tariff slabs must be continuous "
+                    "without gaps or overlaps"
+                )
+
+    if validated_slabs[-1][1] is not None:
+        raise ValueError(
+            "The final slab must have no maximum"
+        )
+
+    return validated_slabs
+
+
+# --------------------------------------------------
+# HELPER: ADD SLABS TO A PLAN
+# --------------------------------------------------
+
+def add_slabs_to_plan(plan, validated_slabs):
+
+    for minimum, maximum, rate in validated_slabs:
+
+        slab = TariffSlab(
+            tariff_plan_id=plan.id,
+            min_units=minimum,
+            max_units=maximum,
+            rate_per_unit=rate
+        )
+
+        db.session.add(slab)
+
+
+# --------------------------------------------------
+# HELPER: GET ADMIN TARIFF PLAN
+# --------------------------------------------------
+
+def get_admin_tariff_plan(tariff_id):
+
+    plan = db.session.get(TariffPlan, tariff_id)
+
+    if not plan:
+        return None, (
+            jsonify({"error": "Tariff plan not found"}),
+            404
+        )
+
+    if plan.plan_type != "admin":
+        return None, (
+            jsonify({
+                "error": "Demo tariff plans cannot be modified"
+            }),
+            403
+        )
+
+    return plan, None
+
+
+# --------------------------------------------------
 # 1. CREATE A TARIFF PLAN
 # ADMINISTRATOR ONLY
 # --------------------------------------------------
@@ -37,7 +249,7 @@ def parse_decimal(value):
 @token_required
 def create_tariff():
 
-    if g.current_user.role != "admin":
+    if not is_admin():
         return jsonify({
             "error": "Administrator access required"
         }), 403
@@ -49,210 +261,41 @@ def create_tariff():
             "error": "A valid JSON object is required"
         }), 400
 
-    plan_name = data.get("plan_name")
-    region = data.get("region")
-    currency = data.get("currency", "INR")
-    plan_type = data.get("plan_type", "admin")
-    slabs = data.get("slabs")
-
-    # Validate plan name.
-    if not isinstance(plan_name, str) or not plan_name.strip():
-        return jsonify({
-            "error": "Plan name is required"
-        }), 400
-
-    plan_name = plan_name.strip()
-
-    if len(plan_name) > 100:
-        return jsonify({
-            "error": "Plan name cannot exceed 100 characters"
-        }), 400
-
-    # Validate plan type.
-    if not isinstance(plan_type, str):
-        return jsonify({
-            "error": "Invalid tariff plan type"
-        }), 400
-
-    plan_type = plan_type.strip().lower()
-
-    if plan_type not in ("admin", "demo"):
-        return jsonify({
-            "error": "Plan type must be admin or demo"
-        }), 400
-
-    # Validate region.
-    if region is not None:
-
-        if not isinstance(region, str):
-            return jsonify({
-                "error": "Region must be text"
-            }), 400
-
-        region = region.strip() or None
-
-        if region and len(region) > 100:
-            return jsonify({
-                "error": "Region cannot exceed 100 characters"
-            }), 400
-
-    # Validate currency.
-    if not isinstance(currency, str):
-        return jsonify({
-            "error": "Currency must be a 3-letter code"
-        }), 400
-
-    currency = currency.strip().upper()
-
-    if len(currency) != 3 or not currency.isalpha():
-        return jsonify({
-            "error": "Currency must be a valid 3-letter code"
-        }), 400
-
-    # Validate tariff slabs.
-    if not isinstance(slabs, list) or not slabs:
-        return jsonify({
-            "error": "At least one tariff slab is required"
-        }), 400
-
     try:
 
-        validated_slabs = []
-
-        for slab in slabs:
-
-            if not isinstance(slab, dict):
-                return jsonify({
-                    "error": "Each tariff slab must be an object"
-                }), 400
-
-            if (
-                "min_units" not in slab
-                or "rate_per_unit" not in slab
-            ):
-                return jsonify({
-                    "error": (
-                        "Each slab requires min_units "
-                        "and rate_per_unit"
-                    )
-                }), 400
-
-            minimum = parse_decimal(slab["min_units"])
-
-            maximum = (
-                parse_decimal(slab["max_units"])
-                if slab.get("max_units") is not None
-                else None
+        plan_name, region, currency, plan_type = (
+            validate_plan_details(
+                data,
+                include_plan_type=True
             )
-
-            rate = parse_decimal(slab["rate_per_unit"])
-
-            if minimum < 0 or rate < 0:
-                return jsonify({
-                    "error": "Units and rates cannot be negative"
-                }), 400
-
-            if maximum is not None and maximum <= minimum:
-                return jsonify({
-                    "error": (
-                        "Maximum units must exceed minimum units"
-                    )
-                }), 400
-
-            for value in (minimum, rate):
-
-                if (
-                    value > Decimal("99999999.99")
-                    or value.as_tuple().exponent < -2
-                ):
-                    return jsonify({
-                        "error": (
-                            "Slab values must fit the database's "
-                            "2-decimal precision"
-                        )
-                    }), 400
-
-            if maximum is not None:
-
-                if (
-                    maximum > Decimal("99999999.99")
-                    or maximum.as_tuple().exponent < -2
-                ):
-                    return jsonify({
-                        "error": (
-                            "Slab values must fit the database's "
-                            "2-decimal precision"
-                        )
-                    }), 400
-
-            validated_slabs.append(
-                (minimum, maximum, rate)
-            )
-
-        # Sort slabs.
-        validated_slabs.sort(
-            key=lambda item: item[0]
         )
 
-        if validated_slabs[0][0] != 0:
-            return jsonify({
-                "error": "The first slab must start at 0 units"
-            }), 400
-
-        # Validate continuity.
-        for index in range(len(validated_slabs)):
-
-            minimum, maximum, rate = validated_slabs[index]
-
-            is_last = index == len(validated_slabs) - 1
-
-            if not is_last and maximum is None:
-                return jsonify({
-                    "error": (
-                        "Only the final slab can have no maximum"
-                    )
-                }), 400
-
-            if index > 0:
-
-                previous_maximum = validated_slabs[index - 1][1]
-
-                if (
-                    previous_maximum is None
-                    or minimum != previous_maximum
-                ):
-                    return jsonify({
-                        "error": (
-                            "Tariff slabs must be continuous "
-                            "without gaps or overlaps"
-                        )
-                    }), 400
-
-        if validated_slabs[-1][1] is not None:
-            return jsonify({
-                "error": "The final slab must have no maximum"
-            }), 400
-
-        # Prevent another active plan of the same type.
-        existing_plan = (
-            TariffPlan.query
-            .filter_by(
-                plan_type=plan_type,
-                is_active=True
-            )
-            .first()
+        validated_slabs = validate_slabs(
+            data.get("slabs")
         )
 
-        if existing_plan:
-            return jsonify({
-                "error": (
-                    f"An active {plan_type} tariff plan "
-                    "already exists."
-                ),
-                "existing_tariff_id": existing_plan.id
-            }), 409
+        # Keep only one active demo plan.
+        # Multiple active admin plans are allowed.
+        if plan_type == "demo":
 
-        # Create tariff plan.
+            existing_plan = (
+                TariffPlan.query
+                .filter_by(
+                    plan_type="demo",
+                    is_active=True
+                )
+                .first()
+            )
+
+            if existing_plan:
+                return jsonify({
+                    "error": (
+                        "An active demo tariff plan "
+                        "already exists."
+                    ),
+                    "existing_tariff_id": existing_plan.id
+                }), 409
+
         plan = TariffPlan(
             plan_name=plan_name,
             region=region,
@@ -264,17 +307,7 @@ def create_tariff():
         db.session.add(plan)
         db.session.flush()
 
-        # Create tariff slabs.
-        for minimum, maximum, rate in validated_slabs:
-
-            slab = TariffSlab(
-                tariff_plan_id=plan.id,
-                min_units=minimum,
-                max_units=maximum,
-                rate_per_unit=rate
-            )
-
-            db.session.add(slab)
+        add_slabs_to_plan(plan, validated_slabs)
 
         db.session.commit()
 
@@ -287,17 +320,12 @@ def create_tariff():
             "currency": plan.currency
         }), 201
 
-    except (
-        KeyError,
-        ValueError,
-        InvalidOperation,
-        TypeError
-    ):
+    except (ValueError, InvalidOperation, TypeError):
 
         db.session.rollback()
 
         return jsonify({
-            "error": "Invalid tariff slab values"
+            "error": "Invalid tariff plan or slab values"
         }), 400
 
     except Exception:
@@ -331,6 +359,7 @@ def get_tariffs():
         "status": "success",
 
         "tariffs": [
+
             {
                 "id": plan.id,
                 "plan_name": plan.plan_name,
@@ -340,6 +369,7 @@ def get_tariffs():
                 "is_active": plan.is_active,
 
                 "slabs": [
+
                     {
                         "min_units": float(slab.min_units),
 
@@ -365,3 +395,205 @@ def get_tariffs():
         ]
 
     }), 200
+
+
+# --------------------------------------------------
+# 3. EDIT AN ADMIN TARIFF PLAN
+# ADMINISTRATOR ONLY
+# --------------------------------------------------
+
+@tariff_bp.route(
+    "/api/tariffs/<int:tariff_id>",
+    methods=["PUT"]
+)
+@token_required
+def update_tariff(tariff_id):
+
+    if not is_admin():
+        return jsonify({
+            "error": "Administrator access required"
+        }), 403
+
+    plan, error_response = get_admin_tariff_plan(tariff_id)
+
+    if error_response:
+        return error_response
+
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict):
+        return jsonify({
+            "error": "A valid JSON object is required"
+        }), 400
+
+    try:
+
+        plan_name, region, currency, _ = (
+            validate_plan_details(data)
+        )
+
+        validated_slabs = validate_slabs(
+            data.get("slabs")
+        )
+
+        # Update plan details.
+        plan.plan_name = plan_name
+        plan.region = region
+        plan.currency = currency
+
+        # Replace old slabs.
+        # Existing bill snapshots remain unchanged.
+        plan.slabs.clear()
+
+        db.session.flush()
+
+        add_slabs_to_plan(plan, validated_slabs)
+
+        db.session.commit()
+
+        return jsonify({
+            "status": "success",
+            "message": "Tariff plan updated successfully",
+            "tariff_id": plan.id,
+            "plan_name": plan.plan_name,
+            "currency": plan.currency
+        }), 200
+
+    except (ValueError, InvalidOperation, TypeError):
+
+        db.session.rollback()
+
+        return jsonify({
+            "error": "Invalid tariff plan or slab values"
+        }), 400
+
+    except Exception:
+
+        db.session.rollback()
+
+        tariff_bp.logger.exception(
+            "Failed to update tariff plan"
+        )
+
+        return jsonify({
+            "error": "Failed to update tariff plan"
+        }), 500
+
+
+# --------------------------------------------------
+# 4. DELETE AN UNUSED ADMIN TARIFF PLAN
+# ADMINISTRATOR ONLY
+# --------------------------------------------------
+
+@tariff_bp.route(
+    "/api/tariffs/<int:tariff_id>",
+    methods=["DELETE"]
+)
+@token_required
+def delete_tariff(tariff_id):
+
+    if not is_admin():
+        return jsonify({
+            "error": "Administrator access required"
+        }), 403
+
+    plan, error_response = get_admin_tariff_plan(tariff_id)
+
+    if error_response:
+        return error_response
+
+    try:
+
+        # Check whether a meter uses this tariff.
+        assigned_meter = (
+            Meter.query
+            .filter_by(tariff_plan_id=tariff_id)
+            .first()
+        )
+
+        # Check whether a historical bill references it.
+        historical_bill = (
+            Bill.query
+            .filter_by(tariff_plan_id=tariff_id)
+            .first()
+        )
+
+        if assigned_meter or historical_bill:
+
+            return jsonify({
+                "error": (
+                    "This tariff plan is already referenced "
+                    "by a meter or historical bill. "
+                    "Deactivate it instead of deleting it."
+                ),
+                "can_deactivate": True
+            }), 409
+
+        db.session.delete(plan)
+        db.session.commit()
+
+        return jsonify({
+            "status": "success",
+            "message": "Tariff plan deleted successfully",
+            "tariff_id": tariff_id
+        }), 200
+
+    except Exception:
+
+        db.session.rollback()
+
+        tariff_bp.logger.exception(
+            "Failed to delete tariff plan"
+        )
+
+        return jsonify({
+            "error": "Failed to delete tariff plan"
+        }), 500
+
+
+# --------------------------------------------------
+# 5. DEACTIVATE AN ADMIN TARIFF PLAN
+# ADMINISTRATOR ONLY
+# --------------------------------------------------
+
+@tariff_bp.route(
+    "/api/tariffs/<int:tariff_id>/deactivate",
+    methods=["PATCH"]
+)
+@token_required
+def deactivate_tariff(tariff_id):
+
+    if not is_admin():
+        return jsonify({
+            "error": "Administrator access required"
+        }), 403
+
+    plan, error_response = get_admin_tariff_plan(tariff_id)
+
+    if error_response:
+        return error_response
+
+    try:
+
+        plan.is_active = False
+
+        db.session.commit()
+
+        return jsonify({
+            "status": "success",
+            "message": "Tariff plan deactivated successfully",
+            "tariff_id": plan.id,
+            "is_active": plan.is_active
+        }), 200
+
+    except Exception:
+
+        db.session.rollback()
+
+        tariff_bp.logger.exception(
+            "Failed to deactivate tariff plan"
+        )
+
+        return jsonify({
+            "error": "Failed to deactivate tariff plan"
+        }), 500
