@@ -597,8 +597,10 @@ def deactivate_tariff(tariff_id):
         return jsonify({
             "error": "Failed to deactivate tariff plan"
         }), 500
+
+
 # --------------------------------------------------
-# TEMPORARY: CHECK TARIFF PLAN REFERENCES
+# 6. TEMPORARY: CHECK TARIFF PLAN REFERENCES
 # ADMINISTRATOR ONLY - READ ONLY
 # --------------------------------------------------
 
@@ -650,3 +652,78 @@ def check_tariff_references(tariff_id):
             "historical_bill_count": bill_count
         }
     }), 200
+
+
+# --------------------------------------------------
+# 7. RENAME A TARIFF PLAN
+# ADMINISTRATOR ONLY - NAME FIELD ONLY
+# --------------------------------------------------
+
+@tariff_bp.route(
+    "/api/tariffs/<int:tariff_id>/rename",
+    methods=["PATCH"]
+)
+@token_required
+def rename_tariff_plan(tariff_id):
+
+    if not is_admin():
+        return jsonify({
+            "error": "Administrator access required"
+        }), 403
+
+    plan = db.session.get(TariffPlan, tariff_id)
+
+    if not plan:
+        return jsonify({
+            "error": "Tariff plan not found"
+        }), 404
+
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict):
+        return jsonify({
+            "error": "A valid JSON object is required"
+        }), 400
+
+    new_name = data.get("plan_name")
+
+    if not isinstance(new_name, str) or not new_name.strip():
+        return jsonify({
+            "error": "A valid plan name is required"
+        }), 400
+
+    new_name = new_name.strip()
+
+    if len(new_name) > 100:
+        return jsonify({
+            "error": "Plan name cannot exceed 100 characters"
+        }), 400
+
+    try:
+
+        # Only the plan name is modified.
+        plan.plan_name = new_name
+
+        db.session.commit()
+
+        return jsonify({
+            "status": "success",
+            "message": "Tariff plan renamed successfully",
+            "tariff": {
+                "id": plan.id,
+                "plan_name": plan.plan_name,
+                "plan_type": plan.plan_type
+            }
+        }), 200
+
+    except Exception:
+
+        db.session.rollback()
+
+        tariff_bp.logger.exception(
+            "Failed to rename tariff plan"
+        )
+
+        return jsonify({
+            "error": "Failed to rename tariff plan"
+        }), 500
