@@ -21,9 +21,10 @@ def create_app():
     print("UPLOAD LIMIT:", app.config["MAX_CONTENT_LENGTH"])
     print("FORM MEMORY LIMIT:", app.config["MAX_FORM_MEMORY_SIZE"])
 
-    # Allow local development, Netlify and Capacitor Android
+    # Allow local development, production preview, Netlify and Capacitor Android
     allowed_origins = [
         "http://localhost:5173",
+        "http://localhost:4173",
         "https://smart-watt-electricity-tracker.netlify.app",
         "https://localhost",
         "http://localhost"
